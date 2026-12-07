@@ -39,6 +39,8 @@ class ReaderPreferences(
 
     val doubleTapAnimSpeed: Preference<Int> = preferenceStore.getInt("pref_double_tap_anim_speed", 500)
 
+    val animatedPageSpeedPercent: Preference<Int> = preferenceStore.getInt("pref_animated_page_speed_percent", 100)
+
     val showPageNumber: Preference<Boolean> = preferenceStore.getBoolean("pref_show_page_number_key", true)
 
     val verticalNavigator: Preference<Set<ReadingMode>> = preferenceStore.getEnumSet(
@@ -407,6 +409,12 @@ class ReaderPreferences(
         const val MILLI_CONVERSION = 100
 
         val AUTO_SCROLL_INTERVALS = 1..30
+
+        val AnimatedPageSpeeds = listOf(
+            100 to MR.strings.animated_page_speed_1x,
+            200 to MR.strings.animated_page_speed_2x,
+            400 to MR.strings.animated_page_speed_4x,
+        )
 
         val TapZones = listOf(
             MR.strings.label_default,

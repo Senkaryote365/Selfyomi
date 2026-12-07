@@ -35,6 +35,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import logcat.LogPriority
+import okio.BufferedSource
 import tachiyomi.core.common.util.system.logcat
 import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
@@ -60,7 +61,7 @@ class ReaderAnimatedGpuView(
         val buffer: ByteBuffer,
         val width: Int,
         val height: Int,
-        val delayNs: Long,
+        val rawDelayMs: Int,
         val frameIndex: Int,
         val isPoolBuffer: Boolean,
     )
@@ -72,7 +73,7 @@ class ReaderAnimatedGpuView(
 
     private data class CachedGpuTexture(
         val textureId: Int,
-        val delayNs: Long,
+        val rawDelayMs: Int,
     )
 
     private var mainScope = MainScope()
@@ -86,7 +87,13 @@ class ReaderAnimatedGpuView(
 
     private var imageWidth = 0
     private var imageHeight = 0
-    private var firstFrameDelayNs = DEFAULT_FRAME_DELAY_NS
+    private var firstFrameRawDelayMs = DEFAULT_FRAME_DELAY_MS
+
+    @Volatile
+    private var speedMultiplier = 1f
+
+    @Volatile
+    private var bindGeneration = 0
 
     @Volatile
     private var zoomScale = 1f
@@ -134,6 +141,7 @@ class ReaderAnimatedGpuView(
     private var nextFrameDueNanos = 0L
     private var hasRenderedFirstFrame = false
 
+    private var initialDecodeJob: Job? = null
     private var decodeJob: Job? = null
     private var frameChannel: Channel<ProducedGpuItem>? = null
 
@@ -310,8 +318,27 @@ class ReaderAnimatedGpuView(
         )
     }
 
-    fun bind(bytes: ByteArray, active: Boolean) {
-        if (encodedBytes === bytes && isBound) {
+    fun bind(bytes: ByteArray, active: Boolean, speedMultiplier: Float = 1f) {
+        startInitialBind(bytes = bytes, source = null, active = active, speedMultiplier = speedMultiplier)
+    }
+
+    fun bindSource(source: BufferedSource, active: Boolean, speedMultiplier: Float = 1f) {
+        startInitialBind(bytes = null, source = source, active = active, speedMultiplier = speedMultiplier)
+    }
+
+    fun setSpeedMultiplier(speed: Float) {
+        speedMultiplier = speed.coerceIn(MIN_SPEED_MULTIPLIER, MAX_SPEED_MULTIPLIER)
+    }
+
+    private fun startInitialBind(
+        bytes: ByteArray?,
+        source: BufferedSource?,
+        active: Boolean,
+        speedMultiplier: Float,
+    ) {
+        val safeSpeed = speedMultiplier.coerceIn(MIN_SPEED_MULTIPLIER, MAX_SPEED_MULTIPLIER)
+        if (bytes != null && encodedBytes === bytes && isBound) {
+            this.speedMultiplier = safeSpeed
             setPlaybackAllowed(active)
             return
         }
@@ -319,16 +346,25 @@ class ReaderAnimatedGpuView(
         encodedBytes = bytes
         isBound = true
         isPlaybackAllowed = active
+        this.speedMultiplier = safeSpeed
+        val generation = bindGeneration
         zoomScale = 1f
         panX = 0f
         panY = 0f
         transformDirty = true
 
-        decodeScope.launch {
+        initialDecodeJob = decodeScope.launch {
             try {
-                ImageDecoder.open(ByteArrayInputStream(bytes)).use { dec ->
+                val resolvedBytes = bytes ?: source?.peek()?.use { it.readByteArray() } ?: return@launch
+                if (!isBound || bindGeneration != generation) return@launch
+                encodedBytes = resolvedBytes
+                ImageDecoder.open(ByteArrayInputStream(resolvedBytes)).use { dec ->
                     if (dec.isHdr) {
-                        mainHandler.post { onFallbackNeeded?.invoke() }
+                        mainHandler.post {
+                            if (isBound && bindGeneration == generation) {
+                                onFallbackNeeded?.invoke()
+                            }
+                        }
                         return@launch
                     }
                     dec.decodeNext().use { firstFrame ->
@@ -346,9 +382,9 @@ class ReaderAnimatedGpuView(
                         )
                         imageWidth = targetW
                         imageHeight = targetH
-                        firstFrameDelayNs = packet.delayNs
+                        firstFrameRawDelayMs = packet.rawDelayMs
                         mainHandler.post {
-                            if (!isBound || encodedBytes !== bytes) return@post
+                            if (!isBound || bindGeneration != generation) return@post
                             if (isWebtoon) requestLayout()
                             notifyLoadedOnce()
                             val handler = glHandler
@@ -367,7 +403,11 @@ class ReaderAnimatedGpuView(
                 throw e
             } catch (e: Throwable) {
                 logcat(LogPriority.ERROR, e) { "GPU animated initial decode failed, falling back" }
-                mainHandler.post { onFallbackNeeded?.invoke() }
+                mainHandler.post {
+                    if (isBound && bindGeneration == generation) {
+                        onFallbackNeeded?.invoke()
+                    }
+                }
             }
         }
     }
@@ -415,8 +455,11 @@ class ReaderAnimatedGpuView(
     }
 
     fun release() {
+        bindGeneration++
         isBound = false
         isPlaybackAllowed = false
+        initialDecodeJob?.cancel()
+        initialDecodeJob = null
         encodedBytes = null
         hasReportedLoaded = false
         pendingInitialPacket = null
@@ -581,7 +624,7 @@ class ReaderAnimatedGpuView(
             buffer = buf,
             width = targetWidth,
             height = targetHeight,
-            delayNs = normalizeDelayMs(frame.duration) * 1_000_000L,
+            rawDelayMs = frame.duration,
             frameIndex = frameIndex,
             isPoolBuffer = usePool,
         )
@@ -640,36 +683,45 @@ class ReaderAnimatedGpuView(
         }
     }
 
+    private fun frameDelayNs(rawDelayMs: Int): Long {
+        return normalizeDelayMs(rawDelayMs, speedMultiplier) * 1_000_000L
+    }
+
     private fun onGlVsyncFrame(frameTimeNanos: Long) {
         if (!isBound || !isPlaybackAllowed || !isAttachedToWindow || eglSurface === EGL14.EGL_NO_SURFACE) return
 
         var needsDraw = transformDirty
         if (nextFrameDueNanos == 0L) {
-            nextFrameDueNanos = frameTimeNanos + firstFrameDelayNs
+            nextFrameDueNanos = frameTimeNanos + frameDelayNs(firstFrameRawDelayMs)
         }
 
         if (isVramCacheComplete && cachedTextures.isNotEmpty()) {
             var steps = 0
-            while (frameTimeNanos >= nextFrameDueNanos && steps < 4) {
+            while (frameTimeNanos >= nextFrameDueNanos && steps < MAX_CATCHUP_STEPS) {
                 cachedTexIndex = (cachedTexIndex + 1) % cachedTextures.size
-                val delay = cachedTextures[cachedTexIndex].delayNs
+                val delay = frameDelayNs(cachedTextures[cachedTexIndex].rawDelayMs)
                 nextFrameDueNanos += delay
                 needsDraw = true
                 steps++
             }
-            if (frameTimeNanos - nextFrameDueNanos > cachedTextures[cachedTexIndex].delayNs * 3L) {
-                nextFrameDueNanos = frameTimeNanos + cachedTextures[cachedTexIndex].delayNs
+            val currentDelay = frameDelayNs(cachedTextures[cachedTexIndex].rawDelayMs)
+            if (frameTimeNanos - nextFrameDueNanos > currentDelay * 3L) {
+                nextFrameDueNanos = frameTimeNanos + currentDelay
             }
         } else if (frameTimeNanos >= nextFrameDueNanos) {
             var item = frameChannel?.tryReceive()?.getOrNull()
             // Only skip queued frames once streaming mode is active; while populating the VRAM loop,
             // every frame must upload in order before CacheCompleted arrives.
             if (isVramCacheDisabled) {
-                while (item is ProducedGpuItem.Frame && frameTimeNanos > nextFrameDueNanos + item.packet.delayNs) {
+                var skips = 0
+                while (item is ProducedGpuItem.Frame && skips < MAX_STREAM_SKIPS) {
+                    val itemDelayNs = frameDelayNs(item.packet.rawDelayMs)
+                    if (frameTimeNanos <= nextFrameDueNanos + itemDelayNs) break
                     val newer = frameChannel?.tryReceive()?.getOrNull() ?: break
-                    nextFrameDueNanos += item.packet.delayNs
+                    nextFrameDueNanos += itemDelayNs
                     returnPoolBuffer(item.packet)
                     item = newer
+                    skips++
                 }
             }
             when (item) {
@@ -677,7 +729,7 @@ class ReaderAnimatedGpuView(
                     if (!isVramCacheDisabled && cachedTextures.size > 1) {
                         isVramCacheComplete = true
                         cachedTexIndex = 0
-                        nextFrameDueNanos = frameTimeNanos + cachedTextures[0].delayNs
+                        nextFrameDueNanos = frameTimeNanos + frameDelayNs(cachedTextures[0].rawDelayMs)
                         needsDraw = true
                     }
                 }
@@ -685,10 +737,11 @@ class ReaderAnimatedGpuView(
                     val packet = item.packet
                     uploadFrameOnGl(packet)
                     returnPoolBuffer(packet)
-                    nextFrameDueNanos = if (frameTimeNanos - nextFrameDueNanos > packet.delayNs * 3L) {
-                        frameTimeNanos + packet.delayNs
+                    val packetDelayNs = frameDelayNs(packet.rawDelayMs)
+                    nextFrameDueNanos = if (frameTimeNanos - nextFrameDueNanos > packetDelayNs * 3L) {
+                        frameTimeNanos + packetDelayNs
                     } else {
-                        nextFrameDueNanos + packet.delayNs
+                        nextFrameDueNanos + packetDelayNs
                     }
                     needsDraw = true
                 }
@@ -709,7 +762,7 @@ class ReaderAnimatedGpuView(
         }
         clearTexturesOnly()
         val texId = createRgbaTexture(packet.width, packet.height, packet.buffer)
-        cachedTextures += CachedGpuTexture(texId, packet.delayNs)
+        cachedTextures += CachedGpuTexture(texId, packet.rawDelayMs)
         cachedVramBytes = packet.width.toLong() * packet.height.toLong() * 4L
         isVramCacheDisabled = cachedVramBytes > MAX_VRAM_CACHE_BYTES
         isVramCacheComplete = false
@@ -724,7 +777,7 @@ class ReaderAnimatedGpuView(
         val frameBytes = packet.width.toLong() * packet.height.toLong() * 4L
         if (!isVramCacheDisabled && cachedVramBytes + frameBytes <= MAX_VRAM_CACHE_BYTES) {
             val texId = createRgbaTexture(packet.width, packet.height, packet.buffer)
-            cachedTextures += CachedGpuTexture(texId, packet.delayNs)
+            cachedTextures += CachedGpuTexture(texId, packet.rawDelayMs)
             cachedVramBytes += frameBytes
             cachedTexIndex = cachedTextures.lastIndex
             hasRenderedFirstFrame = true
@@ -1032,11 +1085,15 @@ class ReaderAnimatedGpuView(
 
     companion object {
         private const val MIN_FRAME_DELAY_MS = 8
+        private const val MIN_BOOSTED_FRAME_DELAY_MS = 4
         private const val DEFAULT_FRAME_DELAY_MS = 16
-        private const val DEFAULT_FRAME_DELAY_NS = DEFAULT_FRAME_DELAY_MS * 1_000_000L
         private const val MAX_TEXTURE_SIZE_CAP = 2560
         private const val MAX_VRAM_CACHE_BYTES = 160L * 1024 * 1024
         private const val PREFETCH_CAPACITY = 4
+        private const val MAX_CATCHUP_STEPS = 8
+        private const val MAX_STREAM_SKIPS = 4
+        private const val MIN_SPEED_MULTIPLIER = 0.25f
+        private const val MAX_SPEED_MULTIPLIER = 8f
         private const val MAX_ZOOM_SCALE = 5F
         private const val PAN_STEP_NDC = 0.5F
 
@@ -1067,12 +1124,12 @@ class ReaderAnimatedGpuView(
             }
         """
 
-        fun normalizeDelayMs(durationMs: Int): Int {
-            return if (durationMs <= 0) {
-                DEFAULT_FRAME_DELAY_MS
-            } else {
-                durationMs.coerceAtLeast(MIN_FRAME_DELAY_MS)
-            }
+        fun normalizeDelayMs(durationMs: Int, speedMultiplier: Float = 1f): Int {
+            val baseMs = if (durationMs <= 0) DEFAULT_FRAME_DELAY_MS else durationMs
+            val safeSpeed = speedMultiplier.coerceIn(MIN_SPEED_MULTIPLIER, MAX_SPEED_MULTIPLIER)
+            val scaledMs = (baseMs / safeSpeed).roundToInt()
+            val minDelay = if (safeSpeed > 1.01f) MIN_BOOSTED_FRAME_DELAY_MS else MIN_FRAME_DELAY_MS
+            return scaledMs.coerceAtLeast(minDelay)
         }
 
         fun computeTargetSize(srcW: Int, srcH: Int, maxDim: Int): Pair<Int, Int> {

@@ -49,6 +49,13 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.WebtoonStripImageView
 import eu.kanade.tachiyomi.util.system.animatorDurationScale
 import eu.kanade.tachiyomi.util.view.isVisibleOnScreen
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okio.Buffer
 import okio.BufferedSource
 
 /**
@@ -96,6 +103,8 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     private var stripRequest: Disposable? = null
+    private val animatedScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var animatedPrepJob: Job? = null
 
     private var config: Config? = null
 
@@ -234,12 +243,15 @@ open class ReaderPageImageView @JvmOverloads constructor(
     fun setImage(source: BufferedSource, isAnimated: Boolean, config: Config) {
         this.config = config
         if (isAnimated) {
-            if (shouldUsePlatformAnimatedDrawable(source)) {
+            animatedPrepJob?.cancel()
+            val speed = (config.animatedPageSpeedPercent / 100f).coerceIn(0.25f, 8f)
+            val probe = AnimatedImageRouting.probe(source)
+            if (AnimatedImageRouting.shouldUsePlatformAnimatedDrawable(probe, Build.VERSION.SDK_INT, speed)) {
                 prepareAnimatedImageView()
-                setAnimatedImage(source, config)
+                setAnimatedImageWithSpeed(source, config, probe.format, speed)
             } else {
                 prepareAnimatedGpuView()
-                setAnimatedGpuImage(source, config)
+                setAnimatedGpuImage(source, config, speed)
             }
         } else if (isWebtoon) {
             prepareStripImageView()
@@ -273,6 +285,8 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     fun recycle() {
+        animatedPrepJob?.cancel()
+        animatedPrepJob = null
         stripRequest?.dispose()
         stripRequest = null
         isMediaPlaybackActive = false
@@ -498,6 +512,10 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
     private fun prepareAnimatedGpuView() {
         if (pageView is ReaderAnimatedGpuView) return
+        (pageView as? ImageView)?.let {
+            (it.drawable as? Animatable)?.stop()
+            it.setImageDrawable(null)
+        }
         removeView(pageView)
 
         pageView = ReaderAnimatedGpuView(context, isWebtoon).apply {
@@ -510,20 +528,66 @@ open class ReaderPageImageView @JvmOverloads constructor(
         applyPageColorFilter()
     }
 
-    private fun setAnimatedGpuImage(source: BufferedSource, config: Config) {
-        val bytes = source.peek().readByteArray()
+    private fun setAnimatedImageWithSpeed(
+        source: BufferedSource,
+        config: Config,
+        format: AnimatedFormat,
+        speed: Float,
+    ) {
+        if (speed <= 1.01f || format != AnimatedFormat.GIF) {
+            setAnimatedImage(source, config)
+            return
+        }
+        val targetView = pageView
+        val peeked = source.peek()
+        animatedPrepJob = animatedScope.launch {
+            val (fitsPlatform, payload) = withContext(Dispatchers.IO) {
+                val rawBytes = peeked.use { it.readByteArray() }
+                val fits = AnimatedImageRouting.shouldUsePlatformAnimatedDrawable(
+                    rawBytes,
+                    rawBytes.size,
+                    Build.VERSION.SDK_INT,
+                    speed,
+                )
+                val finalBytes = if (fits) {
+                    AnimatedImageRouting.rewriteGifFrameDelays(rawBytes, speed)
+                } else {
+                    rawBytes
+                }
+                fits to finalBytes
+            }
+            if (pageView !== targetView) return@launch
+            if (fitsPlatform) {
+                setAnimatedImage(Buffer().write(payload), config)
+            } else {
+                prepareAnimatedGpuView()
+                (pageView as? ReaderAnimatedGpuView)?.apply {
+                    onFallbackNeeded = {
+                        prepareAnimatedImageView()
+                        setAnimatedImage(Buffer().write(payload), config)
+                    }
+                    isVisible = true
+                    bind(payload, isMediaPlaybackActive, speed)
+                }
+            }
+        }
+    }
+
+    private fun setAnimatedGpuImage(source: BufferedSource, config: Config, speed: Float) {
+        val fallbackSource = source.peek()
         (pageView as? ReaderAnimatedGpuView)?.apply {
             onFallbackNeeded = {
                 prepareAnimatedImageView()
-                setAnimatedImage(source.peek(), config)
+                setAnimatedImage(fallbackSource, config)
             }
             isVisible = true
-            bind(bytes, isMediaPlaybackActive)
+            bindSource(source.peek(), isMediaPlaybackActive, speed)
         }
     }
 
     private fun prepareAnimatedImageView() {
         if (pageView is AppCompatImageView) return
+        (pageView as? ReaderAnimatedGpuView)?.release()
         removeView(pageView)
 
         pageView = if (isWebtoon) {
@@ -614,23 +678,6 @@ open class ReaderPageImageView @JvmOverloads constructor(
         context.imageLoader.enqueue(request)
     }
 
-    private fun shouldUsePlatformAnimatedDrawable(source: BufferedSource): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
-        return try {
-            val probe = source.peek()
-            val header = ByteArray(PLATFORM_PROBE_LIMIT_BYTES)
-            var totalRead = 0
-            while (totalRead < header.size) {
-                val read = probe.read(header, totalRead, header.size - totalRead)
-                if (read <= 0) break
-                totalRead += read
-            }
-            shouldUsePlatformAnimatedDrawable(header, totalRead, Build.VERSION.SDK_INT)
-        } catch (_: Exception) {
-            false
-        }
-    }
-
     private fun Int.getSystemScaledDuration(): Int {
         return (this * context.animatorDurationScale).toInt().coerceAtLeast(1)
     }
@@ -644,6 +691,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         val cropBorders: Boolean = false,
         val zoomStartPosition: ZoomStartPosition = ZoomStartPosition.CENTER,
         val landscapeZoom: Boolean = false,
+        val animatedPageSpeedPercent: Int = 100,
     )
 
     enum class ZoomStartPosition {
@@ -651,91 +699,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
         CENTER,
         RIGHT,
     }
-
-    companion object {
-        internal fun shouldUsePlatformAnimatedDrawable(
-            header: ByteArray,
-            length: Int,
-            sdkInt: Int,
-        ): Boolean {
-            if (sdkInt < Build.VERSION_CODES.P || length < 12) return false
-            val isWebp = header[0] == 'R'.code.toByte() &&
-                header[1] == 'I'.code.toByte() &&
-                header[2] == 'F'.code.toByte() &&
-                header[3] == 'F'.code.toByte() &&
-                header[8] == 'W'.code.toByte() &&
-                header[9] == 'E'.code.toByte() &&
-                header[10] == 'B'.code.toByte() &&
-                header[11] == 'P'.code.toByte()
-            if (isWebp) return true
-
-            val isGif = length >= 13 &&
-                header[0] == 'G'.code.toByte() &&
-                header[1] == 'I'.code.toByte() &&
-                header[2] == 'F'.code.toByte() &&
-                header[3] == '8'.code.toByte() &&
-                (header[4] == '7'.code.toByte() || header[4] == '9'.code.toByte()) &&
-                header[5] == 'a'.code.toByte()
-            if (!isGif) return false
-            if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
-            return !gifHasSub20MsFrameDelay(header, length)
-        }
-
-        private fun gifHasSub20MsFrameDelay(bytes: ByteArray, length: Int): Boolean {
-            val lsdPacked = bytes[10].toInt() and 0xFF
-            val gctSize = if ((lsdPacked and 0x80) != 0) {
-                3 * (1 shl ((lsdPacked and 0x07) + 1))
-            } else {
-                0
-            }
-            var pos = 13 + gctSize
-            while (pos < length) {
-                when (bytes[pos++].toInt() and 0xFF) {
-                    0x3B -> return false
-                    0x21 -> {
-                        if (pos >= length) return false
-                        val label = bytes[pos++].toInt() and 0xFF
-                        if (label == 0xF9 && pos + 3 < length) {
-                            val blockSize = bytes[pos].toInt() and 0xFF
-                            if (blockSize == 4) {
-                                val delayCs = (bytes[pos + 2].toInt() and 0xFF) or
-                                    ((bytes[pos + 3].toInt() and 0xFF) shl 8)
-                                if (delayCs <= 1) return true
-                            }
-                        }
-                        pos = skipGifSubBlocks(bytes, length, pos)
-                    }
-                    0x2C -> {
-                        if (pos + 9 > length) return false
-                        val lctPacked = bytes[pos + 8].toInt() and 0xFF
-                        pos += 9
-                        if ((lctPacked and 0x80) != 0) {
-                            pos += 3 * (1 shl ((lctPacked and 0x07) + 1))
-                        }
-                        if (pos >= length) return false
-                        pos++
-                        pos = skipGifSubBlocks(bytes, length, pos)
-                    }
-                    else -> return false
-                }
-            }
-            return false
-        }
-
-        private fun skipGifSubBlocks(bytes: ByteArray, length: Int, startPos: Int): Int {
-            var pos = startPos
-            while (pos < length) {
-                val subLen = bytes[pos++].toInt() and 0xFF
-                if (subLen == 0) break
-                pos += subLen
-            }
-            return pos
-        }
-    }
 }
 
 private const val MAX_ZOOM_SCALE = 5F
 private const val MAX_ANIMATED_WIDTH = 2560
 private const val MAX_ANIMATED_HEIGHT = 2560
 private const val MAX_ANIMATED_WEBTOON_HEIGHT = 4096
-private const val PLATFORM_PROBE_LIMIT_BYTES = 32 * 1024

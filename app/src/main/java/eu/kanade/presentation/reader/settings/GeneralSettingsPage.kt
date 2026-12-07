@@ -57,6 +57,17 @@ internal fun ColumnScope.GeneralPage(viewModel: ReaderSettingsViewModel) {
         }
     }
 
+    val animatedPageSpeedPercent by viewModel.preferences.animatedPageSpeedPercent.collectAsState()
+    SettingsChipRow(MR.strings.pref_animated_page_speed) {
+        ReaderPreferences.AnimatedPageSpeeds.forEach { (percent, labelRes) ->
+            FilterChip(
+                selected = animatedPageSpeedPercent == percent,
+                onClick = { viewModel.preferences.animatedPageSpeedPercent.set(percent) },
+                label = { Text(stringResource(labelRes)) },
+            )
+        }
+    }
+
     CheckboxItem(
         label = stringResource(MR.strings.pref_show_page_number),
         pref = viewModel.preferences.showPageNumber,

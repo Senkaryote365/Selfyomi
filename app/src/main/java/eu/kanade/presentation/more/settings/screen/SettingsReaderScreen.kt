@@ -47,6 +47,13 @@ data object SettingsReaderScreen : SearchableSettings {
                 ),
                 title = stringResource(MR.strings.pref_double_tap_anim_speed),
             ),
+            Preference.PreferenceItem.ListPreference(
+                preference = readerPref.animatedPageSpeedPercent,
+                entries = ReaderPreferences.AnimatedPageSpeeds.associate { (percent, labelRes) ->
+                    percent to stringResource(labelRes)
+                },
+                title = stringResource(MR.strings.pref_animated_page_speed),
+            ),
             Preference.PreferenceItem.SwitchPreference(
                 preference = readerPref.showReadingMode,
                 title = stringResource(MR.strings.pref_show_reading_mode),

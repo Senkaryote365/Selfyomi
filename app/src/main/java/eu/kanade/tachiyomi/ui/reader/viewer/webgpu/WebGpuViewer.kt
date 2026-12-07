@@ -72,6 +72,7 @@ import java.util.TreeSet
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val STREAM_CHUNK = 1 shl 18
@@ -124,8 +125,8 @@ open class WebGpuViewer(
     }
     private val streamDispatcher = streamExecutor.asCoroutineDispatcher()
 
-    // Animations decode as they play, a few at a time, apart from page decodes.
-    private val animationDispatcher = Dispatchers.Default.limitedParallelism(2)
+    // Animations decode independently from page stills without a low global parallelism cap.
+    private val animationDispatcher = Dispatchers.IO
 
     // Guards pageCache, decodeQueue, deferredCleanup and chapterPreloadsInFlight.
     // wait() and notify() are only on java.lang.Object
@@ -1595,26 +1596,24 @@ open class WebGpuViewer(
                         keep()
                         var ahead = secondFrame
                         secondFrame = null
-                        val name = pageName(page)
                         val release = {
                             ahead?.close()
                             ahead = null
                             dec.close()
                         }
-                        installedPage.animate(firstDuration, release) {
+                        installedPage.animate(scaleAnimationDurationMs(firstDuration), release) {
                             withContext(animationDispatcher) {
                                 val f = ahead?.also { ahead = null } ?: if (dec.hasNext) {
-                                    val started = SystemClock.uptimeMillis()
-                                    dec.decodeNext().also {
-                                        logcat(LogPriority.DEBUG) {
-                                            "Decoded frame ${it.index} of $name in " +
-                                                "${SystemClock.uptimeMillis() - started} ms"
-                                        }
-                                    }
+                                    dec.decodeNext()
                                 } else {
                                     null
                                 }
-                                f?.let { AnimationFrame(it.image, it.duration) { it.close() } }
+                                f?.let { frame ->
+                                    AnimationFrame(
+                                        frame.image,
+                                        scaleAnimationDurationMs(frame.duration),
+                                    ) { frame.close() }
+                                }
                             }
                         }
                     }
@@ -1628,6 +1627,12 @@ open class WebGpuViewer(
             // Nothing took it, normally or not. A preview's image belongs to its page either way.
             orphan?.let { ImagePage.ImageSingle(it).cleanup() }
         }
+    }
+
+    private fun scaleAnimationDurationMs(rawDurationMs: Int): Int {
+        val speed = (general.animatedPageSpeedPercent / 100f).coerceIn(0.25f, 8f)
+        val baseMs = if (rawDurationMs <= 0) 16 else rawDurationMs
+        return (baseMs / speed).roundToInt().coerceAtLeast(10)
     }
 
     /** Animates [page] to where a fresh install would place it, e.g. once its trim is known. */

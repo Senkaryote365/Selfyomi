@@ -173,6 +173,9 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
             if (old != null && old.theme != new.theme) {
                 ActivityCompat.recreate(activity)
             }
+            if (old != null && old.animatedPageSpeedPercent != new.animatedPageSpeedPercent) {
+                refreshAdapter()
+            }
         }
         settingsViewModel.longStrip.collectChanges(scope) { old, new ->
             if (old != null && old.cropBorders != new.cropBorders) {
