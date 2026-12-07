@@ -29,7 +29,10 @@ import coil3.request.CachePolicy
 import coil3.request.Disposable
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import coil3.size.Dimension
 import coil3.size.Precision
+import coil3.size.Scale
+import coil3.size.Size
 import coil3.size.ViewSizeResolver
 import com.davemorrissey.labs.subscaleview.ImageSource
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
@@ -104,9 +107,13 @@ open class ReaderPageImageView @JvmOverloads constructor(
      */
     var pageBackground: Drawable? = null
 
+    private var isMediaPlaybackActive: Boolean = false
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        ((pageView as? ImageView)?.drawable as? Animatable)?.start()
+        if (isMediaPlaybackActive) {
+            ((pageView as? ImageView)?.drawable as? Animatable)?.start()
+        }
     }
 
     override fun onDetachedFromWindow() {
@@ -244,16 +251,29 @@ open class ReaderPageImageView @JvmOverloads constructor(
     }
 
     fun setVideoPlaybackActive(active: Boolean) {
+        isMediaPlaybackActive = active
         (pageView as? ReaderVideoView)?.setPlaybackAllowed(active)
+        ((pageView as? ImageView)?.drawable as? Animatable)?.let { animatable ->
+            if (active && isAttachedToWindow) {
+                animatable.start()
+            } else {
+                animatable.stop()
+            }
+        }
     }
 
     fun recycle() {
         stripRequest?.dispose()
         stripRequest = null
+        isMediaPlaybackActive = false
         pageView?.let {
             when (it) {
                 is SubsamplingScaleImageView -> it.recycle()
-                is AppCompatImageView -> it.dispose()
+                is AppCompatImageView -> {
+                    (it.drawable as? Animatable)?.stop()
+                    it.dispose()
+                    it.setImageDrawable(null)
+                }
                 is WebtoonStripImageView -> it.recycle()
                 is ReaderVideoView -> it.release()
             }
@@ -501,9 +521,20 @@ open class ReaderPageImageView @JvmOverloads constructor(
             setZoomTransitionDuration(config.zoomDuration.getSystemScaledDuration())
         }
 
+        val displayMetrics = resources.displayMetrics
+        val maxWidth = displayMetrics.widthPixels.coerceAtLeast(1)
+        val maxHeight = displayMetrics.heightPixels.coerceAtLeast(1)
+        val requestSize = if (isWebtoon) {
+            Size(Dimension.Pixels(maxWidth), Dimension.Pixels((maxHeight * 2).coerceAtLeast(1)))
+        } else {
+            Size(Dimension.Pixels(maxWidth), Dimension.Pixels(maxHeight))
+        }
         val requestData = (data as? BufferedSource)?.peek() ?: data
         val request = ImageRequest.Builder(context)
             .data(requestData)
+            .size(requestSize)
+            .precision(Precision.INEXACT)
+            .scale(Scale.FIT)
             .memoryCachePolicy(CachePolicy.DISABLED)
             .diskCachePolicy(CachePolicy.DISABLED)
             .target(
@@ -511,7 +542,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
                     val drawable = result.asDrawable(context.resources)
                     isVisible = true
                     setImageDrawable(drawable)
-                    (drawable as? Animatable)?.start()
+                    if (isMediaPlaybackActive && this@ReaderPageImageView.isAttachedToWindow) {
+                        (drawable as? Animatable)?.start()
+                    }
                     this@ReaderPageImageView.onImageLoaded()
                 },
             )

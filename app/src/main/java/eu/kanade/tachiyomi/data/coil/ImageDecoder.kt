@@ -83,22 +83,17 @@ class ImageDecoder(private val resources: ImageSource, private val options: Opti
         val bytes = resources.source().use { it.readByteArray() }
         return ByteArrayInputStream(bytes).use { stream ->
             ImageDecoder.open(stream).use { dec ->
-                // Shrunk while decoding. Sizes round up, so may be a pixel over BitmapFactory's.
-                val sampleSize = DecodeUtils.calculateInSampleSize(
-                    srcWidth = dec.width,
-                    srcHeight = dec.height,
-                    dstWidth = options.size.widthPx(options.scale) { dec.width },
-                    dstHeight = options.size.heightPx(options.scale) { dec.height },
-                    scale = options.scale,
-                )
+                val dstWidth = options.size.widthPx(options.scale) { dec.width }
+                val dstHeight = options.size.heightPx(options.scale) { dec.height }
                 if (dec.isAnimated) {
                     val firstBitmap: Bitmap
                     val firstDelayMs: Int
                     dec.decodeNext().use { firstFrame ->
-                        firstBitmap = AnimatedDecoderDrawable.decodeFrameToBitmap(
+                        firstBitmap = AnimatedDecoderDrawable.decodeInitialFrameBitmap(
                             frame = firstFrame,
                             isHdr = dec.isHdr,
-                            sampleSize = sampleSize,
+                            maxWidth = dstWidth,
+                            maxHeight = dstHeight,
                         )
                         firstDelayMs = firstFrame.duration
                     }
@@ -108,11 +103,20 @@ class ImageDecoder(private val resources: ImageSource, private val options: Opti
                             isHdr = dec.isHdr,
                             initialBitmap = firstBitmap,
                             initialDelayMs = firstDelayMs,
-                            sampleSize = sampleSize,
+                            maxTargetWidth = dstWidth,
+                            maxTargetHeight = dstHeight,
                         ).asImage(),
-                        isSampled = sampleSize > 1,
+                        isSampled = firstBitmap.width < dec.width || firstBitmap.height < dec.height,
                     )
                 }
+                // Shrunk while decoding. Sizes round up, so may be a pixel over BitmapFactory's.
+                val sampleSize = DecodeUtils.calculateInSampleSize(
+                    srcWidth = dec.width,
+                    srcHeight = dec.height,
+                    dstWidth = dstWidth,
+                    dstHeight = dstHeight,
+                    scale = options.scale,
+                )
                 DecodeResult(
                     image = dec.decodeToBitmap(null, sampleSize).asImage(),
                     isSampled = sampleSize > 1,

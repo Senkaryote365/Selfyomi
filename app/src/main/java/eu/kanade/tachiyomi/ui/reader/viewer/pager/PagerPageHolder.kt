@@ -60,6 +60,7 @@ class PagerPageHolder(
     init {
         pageColorFilter = viewer.pageColorFilter
         isPageActive = viewer.isPageActive(page)
+        setVideoPlaybackActive(isPageActive)
         onVideoControlPressChange = { pressed -> viewer.pager.setGestureDetectorEnabled(!pressed) }
         loadJob = scope.launch { loadPageAndProcessStatus() }
     }

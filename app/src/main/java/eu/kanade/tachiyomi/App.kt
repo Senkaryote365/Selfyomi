@@ -231,9 +231,9 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                 // Decoder.Factory
                 add(ImageDecoder.Factory())
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    add(AnimatedImageDecoder.Factory())
+                    add(AnimatedImageDecoder.Factory(enforceMinimumFrameDelay = false))
                 } else {
-                    add(GifDecoder.Factory())
+                    add(GifDecoder.Factory(enforceMinimumFrameDelay = false))
                 }
                 // Fetcher.Factory
                 add(BufferedSourceFetcher.Factory())
