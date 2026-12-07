@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.coil
 
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.os.Build
 import androidx.core.graphics.createBitmap
 import ca.mpreg.imagedecoder.ImageDecoder
 import coil3.Canvas
@@ -17,7 +18,7 @@ import coil3.request.Options
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okio.BufferedSource
-import tachiyomi.core.common.util.system.ImageUtil
+import java.io.ByteArrayInputStream
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -63,11 +64,10 @@ class ImageDecoder(private val resources: ImageSource, private val options: Opti
     override suspend fun decode(): DecodeResult {
         if (options.webtoonStrips) return decodeStrips()
 
-        return resources.source().use {
-            ImageDecoder.open(it.inputStream()).use { dec ->
-                // Raw frame for custom rendering; sampling is the caller's.
-                if (options.newDecoder) {
-                    return@use DecodeResult(
+        if (options.newDecoder) {
+            return resources.source().use {
+                ImageDecoder.open(it.inputStream()).use { dec ->
+                    DecodeResult(
                         image = DecodeResultImage(
                             dec.decodeNext(),
                             dec.isHdr,
@@ -77,7 +77,12 @@ class ImageDecoder(private val resources: ImageSource, private val options: Opti
                         isSampled = false,
                     )
                 }
+            }
+        }
 
+        val bytes = resources.source().use { it.readByteArray() }
+        return ByteArrayInputStream(bytes).use { stream ->
+            ImageDecoder.open(stream).use { dec ->
                 // Shrunk while decoding. Sizes round up, so may be a pixel over BitmapFactory's.
                 val sampleSize = DecodeUtils.calculateInSampleSize(
                     srcWidth = dec.width,
@@ -86,6 +91,28 @@ class ImageDecoder(private val resources: ImageSource, private val options: Opti
                     dstHeight = options.size.heightPx(options.scale) { dec.height },
                     scale = options.scale,
                 )
+                if (dec.isAnimated) {
+                    val firstBitmap: Bitmap
+                    val firstDelayMs: Int
+                    dec.decodeNext().use { firstFrame ->
+                        firstBitmap = AnimatedDecoderDrawable.decodeFrameToBitmap(
+                            frame = firstFrame,
+                            isHdr = dec.isHdr,
+                            sampleSize = sampleSize,
+                        )
+                        firstDelayMs = firstFrame.duration
+                    }
+                    return@use DecodeResult(
+                        image = AnimatedDecoderDrawable(
+                            encodedBytes = bytes,
+                            isHdr = dec.isHdr,
+                            initialBitmap = firstBitmap,
+                            initialDelayMs = firstDelayMs,
+                            sampleSize = sampleSize,
+                        ).asImage(),
+                        isSampled = sampleSize > 1,
+                    )
+                }
                 DecodeResult(
                     image = dec.decodeToBitmap(null, sampleSize).asImage(),
                     isSampled = sampleSize > 1,
@@ -169,17 +196,25 @@ class ImageDecoder(private val resources: ImageSource, private val options: Opti
         }
 
         private fun isApplicable(source: BufferedSource): Boolean {
-            val type = source.peek().inputStream().use {
-                ImageUtil.findImageType(it)
-            }
-            return when (type) {
-                ImageUtil.ImageType.AVIF,
-                ImageUtil.ImageType.JXL,
-                ImageUtil.ImageType.HEIF,
-                ImageUtil.ImageType.JP2,
-                -> true
+            return try {
+                ImageDecoder.open(source.peek().inputStream()).use { dec ->
+                    when (dec.format) {
+                        ImageDecoder.Format.AVIF,
+                        ImageDecoder.Format.JXL,
+                        ImageDecoder.Format.HEIF,
+                        ImageDecoder.Format.JP2,
+                        -> true
 
-                else -> false
+                        ImageDecoder.Format.PNG -> dec.isAnimated
+                        ImageDecoder.Format.GIF,
+                        ImageDecoder.Format.WEBP,
+                        -> Build.VERSION.SDK_INT < Build.VERSION_CODES.P && dec.isAnimated
+
+                        else -> false
+                    }
+                }
+            } catch (_: Exception) {
+                false
             }
         }
 

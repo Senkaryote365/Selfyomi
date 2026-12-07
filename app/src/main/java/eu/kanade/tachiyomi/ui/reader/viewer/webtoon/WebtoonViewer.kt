@@ -131,6 +131,7 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
                 override fun onChildViewAttachedToWindow(view: View) {
                     val holder = recycler.getChildViewHolder(view) as? WebtoonPageHolder ?: return
                     holder.updateVideoPlaybackVisibility(isHolderVisible(view))
+                    view.post { updateVisibleVideoPlayback() }
                 }
 
                 override fun onChildViewDetachedFromWindow(view: View) {
@@ -293,6 +294,7 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
             if (layoutManager.findLastEndVisibleItemPosition() == -1) {
                 onScrolled(pos = position)
             }
+            recycler.post { updateVisibleVideoPlayback() }
         } else {
             logcat { "Page $page not found in adapter" }
         }

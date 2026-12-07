@@ -15,6 +15,10 @@ fun DualPageSettings.processPagedImage(
     isLeftToRight: Boolean,
     onPageSplit: (InsertPage) -> Unit,
 ): BufferedSource {
+    if (ImageUtil.isAnimatedAndSupported(imageSource)) {
+        return imageSource
+    }
+
     if (dualPageRotateToFit) {
         return rotateDualPage(imageSource)
     }
@@ -41,6 +45,10 @@ fun DualPageSettings.processPagedImage(
  * The image of a page as a strip shows it: a wide page rotated to fit, or split with its halves one above the other.
  */
 fun DualPageSettings.processStripImage(imageSource: BufferedSource): BufferedSource {
+    if (ImageUtil.isAnimatedAndSupported(imageSource)) {
+        return imageSource
+    }
+
     if (dualPageRotateToFit) {
         return rotateDualPage(imageSource)
     }

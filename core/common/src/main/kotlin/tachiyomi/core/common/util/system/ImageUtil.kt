@@ -11,7 +11,6 @@ import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import androidx.annotation.ColorInt
 import androidx.core.graphics.alpha
 import androidx.core.graphics.applyCanvas
@@ -83,19 +82,18 @@ object ImageUtil {
 
     fun isAnimatedAndSupported(source: BufferedSource): Boolean {
         return try {
-            val type = findImageType(source.peek().inputStream()) ?: return false
-            when (type) {
-                ImageType.GIF -> true
-                ImageType.WEBP, ImageType.HEIF -> {
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
-                    ImageDecoder.open(source.peek().inputStream()).use { dec -> dec.pages > 1 }
-                }
-                ImageType.AVIF -> {
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
-                    ImageDecoder.open(source.peek().inputStream()).use { dec -> dec.pages > 1 }
-                }
+            ImageDecoder.open(source.peek().inputStream()).use { dec ->
+                when (dec.format) {
+                    ImageDecoder.Format.GIF -> true
+                    ImageDecoder.Format.WEBP,
+                    ImageDecoder.Format.HEIF,
+                    ImageDecoder.Format.AVIF,
+                    ImageDecoder.Format.JXL,
+                    ImageDecoder.Format.PNG,
+                    -> dec.isAnimated
 
-                else -> false
+                    else -> false
+                }
             }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR) { "isAnimatedAndSupported: ${e.message}" }

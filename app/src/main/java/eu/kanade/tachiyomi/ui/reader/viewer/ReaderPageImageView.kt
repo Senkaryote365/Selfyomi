@@ -104,6 +104,16 @@ open class ReaderPageImageView @JvmOverloads constructor(
      */
     var pageBackground: Drawable? = null
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        ((pageView as? ImageView)?.drawable as? Animatable)?.start()
+    }
+
+    override fun onDetachedFromWindow() {
+        ((pageView as? ImageView)?.drawable as? Animatable)?.stop()
+        super.onDetachedFromWindow()
+    }
+
     @CallSuper
     open fun onImageLoaded() {
         onImageLoaded?.invoke()
@@ -477,7 +487,8 @@ open class ReaderPageImageView @JvmOverloads constructor(
                 }
             }
         }
-        addView(pageView, MATCH_PARENT, MATCH_PARENT)
+        val heightParam = if (isWebtoon) WRAP_CONTENT else MATCH_PARENT
+        addView(pageView, MATCH_PARENT, heightParam)
         applyPageColorFilter()
     }
 
@@ -490,16 +501,17 @@ open class ReaderPageImageView @JvmOverloads constructor(
             setZoomTransitionDuration(config.zoomDuration.getSystemScaledDuration())
         }
 
+        val requestData = (data as? BufferedSource)?.peek() ?: data
         val request = ImageRequest.Builder(context)
-            .data(data)
+            .data(requestData)
             .memoryCachePolicy(CachePolicy.DISABLED)
             .diskCachePolicy(CachePolicy.DISABLED)
             .target(
                 onSuccess = { result ->
                     val drawable = result.asDrawable(context.resources)
+                    isVisible = true
                     setImageDrawable(drawable)
                     (drawable as? Animatable)?.start()
-                    isVisible = true
                     this@ReaderPageImageView.onImageLoaded()
                 },
             )

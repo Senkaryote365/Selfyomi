@@ -72,6 +72,17 @@ class PagerPageHolder(
         }
     }
 
+    fun syncPageActive(active: Boolean) {
+        isPageActive = active
+        setVideoPlaybackActive(active)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        isPageActive = viewer.isPageActive(page)
+        setVideoPlaybackActive(isPageActive)
+    }
+
     /**
      * Called when this view is detached from the window. Unsubscribes any active subscription.
      */
@@ -157,7 +168,8 @@ class PagerPageHolder(
         if (page.isVideo) {
             withContext(Dispatchers.Main) {
                 pageBackground = null
-                setVideo(page, viewer.isPageActive(page))
+                isPageActive = viewer.isPageActive(page)
+                setVideo(page, isPageActive)
                 removeErrorLayout()
             }
             return
@@ -174,7 +186,8 @@ class PagerPageHolder(
                 page.isVideo = true
                 withContext(Dispatchers.Main) {
                     pageBackground = null
-                    setVideo(page, viewer.isPageActive(page))
+                    isPageActive = viewer.isPageActive(page)
+                    setVideo(page, isPageActive)
                     removeErrorLayout()
                 }
                 return

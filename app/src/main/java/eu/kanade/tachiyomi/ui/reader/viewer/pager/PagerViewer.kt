@@ -173,7 +173,9 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         super.onResume()
         isResumed = true
         val activePage = tracker.currentPage as? ReaderPage ?: return
-        getPageHolder(activePage)?.setVideoPlaybackActive(true)
+        pager.children.filterIsInstance<PagerPageHolder>().forEach { holder ->
+            holder.syncPageActive(holder.item == activePage)
+        }
     }
 
     override fun destroy() {

@@ -322,6 +322,10 @@ class ReaderVideoView(
         videoWidth = 0
         videoHeight = 0
         durationMs = 0
+        if (isAttachedToWindow) {
+            MotionPlaybackState.addListener(muteListener)
+            muteButton.setImageResource(muteIconRes(MotionPlaybackState.isMuted))
+        }
         updateUiControls()
 
         loadJob = scope.launch {
@@ -416,6 +420,12 @@ class ReaderVideoView(
                 }
             }
 
+            player.setOnSeekCompleteListener { mp ->
+                if (mediaPlayer === mp) {
+                    syncPlaybackState()
+                }
+            }
+
             player.setOnPreparedListener { mp ->
                 if (mediaPlayer !== mp) return@setOnPreparedListener
                 isPrepared = true
@@ -429,10 +439,14 @@ class ReaderVideoView(
                 }
                 applyMuteState()
                 notifyVideoLoadedOnce()
-                // Reveal first frame immediately even when preloaded offscreen.
-                runCatching { mp.seekTo(0) }
-                syncPlaybackState()
-                updateUiControls()
+                val shouldStartNow = isPlaybackAllowed && !isUserPaused && surface != null && isAttachedToWindow
+                if (shouldStartNow) {
+                    syncPlaybackState()
+                } else {
+                    // Reveal first frame immediately when preloaded offscreen.
+                    runCatching { mp.seekTo(0) }
+                    updateUiControls()
+                }
             }
 
             player.setOnErrorListener { mp, what, extra ->
@@ -514,11 +528,12 @@ class ReaderVideoView(
         val player = mediaPlayer
         val shouldPlay = isPrepared && isPlaybackAllowed && !isUserPaused && surface != null && isAttachedToWindow
         if (player != null && isPrepared) {
-            if (shouldPlay && !player.isPlaying) {
+            val currentlyPlaying = runCatching { player.isPlaying }.getOrDefault(false)
+            if (shouldPlay && !currentlyPlaying) {
                 applyMuteState()
                 runCatching { player.start() }
                 startProgressLoop()
-            } else if (!shouldPlay && player.isPlaying) {
+            } else if (!shouldPlay && currentlyPlaying) {
                 runCatching { player.pause() }
                 progressJob?.cancel()
             }
