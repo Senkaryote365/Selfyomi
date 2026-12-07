@@ -397,10 +397,10 @@ class AnimatedDecoderDrawable(
     }
 
     companion object {
-        private const val DEFAULT_FRAME_DELAY_MS = 25
-        private const val MIN_FRAME_DELAY_MS = 16
-        private const val MAX_ANIMATED_DIMENSION = 1280
-        private const val MAX_LOOP_CACHE_BYTES = 48L * 1024 * 1024
+        private const val DEFAULT_FRAME_DELAY_MS = 16
+        private const val MIN_FRAME_DELAY_MS = 8
+        private const val MAX_ANIMATED_DIMENSION = 2048
+        private const val MAX_LOOP_CACHE_BYTES = 96L * 1024 * 1024
         private const val PREFETCH_BUFFER_CAPACITY = 4
         private const val RING_BUFFER_SIZE = PREFETCH_BUFFER_CAPACITY + 2
         private const val MAX_LAG_MULTIPLIER = 2L
@@ -431,11 +431,7 @@ class AnimatedDecoderDrawable(
         }
 
         private fun preferredBitmapConfig(isHdr: Boolean, isOpaque: Boolean): Bitmap.Config {
-            return when {
-                isHdr -> Bitmap.Config.RGBA_F16
-                isOpaque -> Bitmap.Config.RGB_565
-                else -> Bitmap.Config.ARGB_8888
-            }
+            return if (isHdr) Bitmap.Config.RGBA_F16 else Bitmap.Config.ARGB_8888
         }
 
         private fun bytesPerPixel(config: Bitmap.Config): Long {

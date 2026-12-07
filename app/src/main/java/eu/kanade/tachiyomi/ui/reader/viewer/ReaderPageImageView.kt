@@ -84,6 +84,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
             is ImageView -> view.colorFilter = filter
             is WebtoonStripImageView -> view.colorFilter = filter
             is ReaderVideoView -> view.applyColorFilter(filter)
+            is ReaderAnimatedGpuView -> view.applyColorFilter(filter)
             // Drawn with its own paints: a layer takes the filter instead, as wide as the screen it fills.
             is SubsamplingScaleImageView -> view.setLayerType(
                 if (filter == null) LAYER_TYPE_NONE else LAYER_TYPE_HARDWARE,
@@ -165,6 +166,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
                 view.setScale(newScale, x, y, false)
                 onScaleChanged(view.scale)
             }
+            is ReaderAnimatedGpuView -> view.zoomBy(factor)
         }
     }
 
@@ -230,8 +232,8 @@ open class ReaderPageImageView @JvmOverloads constructor(
     fun setImage(source: BufferedSource, isAnimated: Boolean, config: Config) {
         this.config = config
         if (isAnimated) {
-            prepareAnimatedImageView()
-            setAnimatedImage(source, config)
+            prepareAnimatedGpuView()
+            setAnimatedGpuImage(source, config)
         } else if (isWebtoon) {
             prepareStripImageView()
             setStripImage(source, config)
@@ -253,6 +255,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
     fun setVideoPlaybackActive(active: Boolean) {
         isMediaPlaybackActive = active
         (pageView as? ReaderVideoView)?.setPlaybackAllowed(active)
+        (pageView as? ReaderAnimatedGpuView)?.setPlaybackAllowed(active)
         ((pageView as? ImageView)?.drawable as? Animatable)?.let { animatable ->
             if (active && isAttachedToWindow) {
                 animatable.start()
@@ -276,6 +279,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
                 }
                 is WebtoonStripImageView -> it.recycle()
                 is ReaderVideoView -> it.release()
+                is ReaderAnimatedGpuView -> it.release()
             }
             it.isVisible = false
         }
@@ -284,12 +288,18 @@ open class ReaderPageImageView @JvmOverloads constructor(
     /**
      * Check if the image can be panned to the left
      */
-    fun canPanLeft(): Boolean = canPan { it.left }
+    fun canPanLeft(): Boolean {
+        (pageView as? ReaderAnimatedGpuView)?.let { return it.canPanLeft() }
+        return canPan { it.left }
+    }
 
     /**
      * Check if the image can be panned to the right
      */
-    fun canPanRight(): Boolean = canPan { it.right }
+    fun canPanRight(): Boolean {
+        (pageView as? ReaderAnimatedGpuView)?.let { return it.canPanRight() }
+        return canPan { it.right }
+    }
 
     /**
      * Check whether the image can be panned.
@@ -309,6 +319,10 @@ open class ReaderPageImageView @JvmOverloads constructor(
      * Pans the image to the left by a screen's width worth.
      */
     fun panLeft() {
+        (pageView as? ReaderAnimatedGpuView)?.let {
+            it.panLeft()
+            return
+        }
         pan { center, view -> center.also { it.x -= view.width / view.scale } }
     }
 
@@ -316,6 +330,10 @@ open class ReaderPageImageView @JvmOverloads constructor(
      * Pans the image to the right by a screen's width worth.
      */
     fun panRight() {
+        (pageView as? ReaderAnimatedGpuView)?.let {
+            it.panRight()
+            return
+        }
         pan { center, view -> center.also { it.x += view.width / view.scale } }
     }
 
@@ -471,6 +489,32 @@ open class ReaderPageImageView @JvmOverloads constructor(
             .let(context.imageLoader::enqueue)
     }
 
+    private fun prepareAnimatedGpuView() {
+        if (pageView is ReaderAnimatedGpuView) return
+        removeView(pageView)
+
+        pageView = ReaderAnimatedGpuView(context, isWebtoon).apply {
+            onLoaded = { this@ReaderPageImageView.onImageLoaded() }
+            onViewClicked = { this@ReaderPageImageView.onViewClicked() }
+            onScaleChanged = { newScale -> this@ReaderPageImageView.onScaleChanged(newScale) }
+        }
+        val heightParam = if (isWebtoon) WRAP_CONTENT else MATCH_PARENT
+        addView(pageView, MATCH_PARENT, heightParam)
+        applyPageColorFilter()
+    }
+
+    private fun setAnimatedGpuImage(source: BufferedSource, config: Config) {
+        val bytes = source.peek().readByteArray()
+        (pageView as? ReaderAnimatedGpuView)?.apply {
+            onFallbackNeeded = {
+                prepareAnimatedImageView()
+                setAnimatedImage(source.peek(), config)
+            }
+            isVisible = true
+            bind(bytes, isMediaPlaybackActive)
+        }
+    }
+
     private fun prepareAnimatedImageView() {
         if (pageView is AppCompatImageView) return
         removeView(pageView)
@@ -584,6 +628,6 @@ open class ReaderPageImageView @JvmOverloads constructor(
 }
 
 private const val MAX_ZOOM_SCALE = 5F
-private const val MAX_ANIMATED_WIDTH = 720
-private const val MAX_ANIMATED_HEIGHT = 1280
-private const val MAX_ANIMATED_WEBTOON_HEIGHT = 1600
+private const val MAX_ANIMATED_WIDTH = 2048
+private const val MAX_ANIMATED_HEIGHT = 2048
+private const val MAX_ANIMATED_WEBTOON_HEIGHT = 4096
