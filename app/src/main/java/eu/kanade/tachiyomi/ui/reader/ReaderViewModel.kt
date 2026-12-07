@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.ui.reader
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.SavedStateHandle
@@ -38,6 +40,8 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.reader.loader.ChapterLoader
 import eu.kanade.tachiyomi.ui.reader.loader.DownloadPageLoader
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
+import eu.kanade.tachiyomi.ui.reader.loader.ReaderMotionCache
+import eu.kanade.tachiyomi.ui.reader.loader.VideoMediaSource
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
@@ -93,6 +97,8 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.image.LocalCoverManager
 import tachiyomi.source.local.isLocal
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -1031,7 +1037,12 @@ class ReaderViewModel(
         viewModelScope.launch {
             val result = appScope.async {
                 try {
-                    manga.editCover(coverManager, stream(), updateManga, coverCache)
+                    val coverStream = if (page.isVideo) {
+                        extractVideoFrameStream(page) ?: return@async SetAsCoverResult.Error
+                    } else {
+                        stream()
+                    }
+                    manga.editCover(coverManager, coverStream, updateManga, coverCache)
                     if (manga.isLocal() || manga.favorite) {
                         SetAsCoverResult.Success
                     } else {
@@ -1042,6 +1053,32 @@ class ReaderViewModel(
                 }
             }.await()
             eventChannel.send(Event.SetCoverResult(result))
+        }
+    }
+
+    private suspend fun extractVideoFrameStream(page: ReaderPage): ByteArrayInputStream? {
+        val source = ReaderMotionCache.resolveVideoSource(context, page)
+        val retriever = MediaMetadataRetriever()
+        return try {
+            when (source) {
+                is VideoMediaSource.ContentUri -> retriever.setDataSource(context, source.uri)
+                is VideoMediaSource.LocalFile -> retriever.setDataSource(source.file.absolutePath)
+            }
+            val bitmap = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.frameAtTime
+                ?: return null
+            try {
+                ByteArrayOutputStream().use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    ByteArrayInputStream(out.toByteArray())
+                }
+            } finally {
+                bitmap.recycle()
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { retriever.release() }
         }
     }
 

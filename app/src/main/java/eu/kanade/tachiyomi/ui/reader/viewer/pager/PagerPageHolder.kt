@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import okio.Buffer
 import tachiyomi.core.common.util.system.ImageUtil
+import tachiyomi.core.common.util.system.MediaUtil
 import tachiyomi.core.common.util.system.logcat
 
 /**
@@ -54,9 +55,21 @@ class PagerPageHolder(
      */
     private var loadJob: Job? = null
 
+    private var isPageActive = false
+
     init {
         pageColorFilter = viewer.pageColorFilter
+        isPageActive = viewer.isPageActive(page)
+        onVideoControlPressChange = { pressed -> viewer.pager.setGestureDetectorEnabled(!pressed) }
         loadJob = scope.launch { loadPageAndProcessStatus() }
+    }
+
+    fun setPageActive(active: Boolean, forward: Boolean) {
+        isPageActive = active
+        setVideoPlaybackActive(active)
+        if (active) {
+            onPageSelected(forward)
+        }
     }
 
     /**
@@ -67,6 +80,7 @@ class PagerPageHolder(
         super.onDetachedFromWindow()
         loadJob?.cancel()
         loadJob = null
+        recycle()
     }
 
     private fun initProgressIndicator() {
@@ -140,10 +154,32 @@ class PagerPageHolder(
     private suspend fun setImage() {
         progressIndicator?.setProgress(0)
 
+        if (page.isVideo) {
+            withContext(Dispatchers.Main) {
+                pageBackground = null
+                setVideo(page, viewer.isPageActive(page))
+                removeErrorLayout()
+            }
+            return
+        }
+
         val streamFn = page.stream ?: return
 
         try {
             val buffer = withContext(Dispatchers.IO) { streamFn().use { Buffer().readFrom(it) } }
+            val detectedVideo = withContext(Dispatchers.Default) {
+                MediaUtil.findVideoType(buffer.peek().inputStream()) != null
+            }
+            if (detectedVideo) {
+                page.isVideo = true
+                withContext(Dispatchers.Main) {
+                    pageBackground = null
+                    setVideo(page, viewer.isPageActive(page))
+                    removeErrorLayout()
+                }
+                return
+            }
+
             // Splitting, merging and sampling the background decode the image, which is CPU work
             val (source, isAnimated, background) = withContext(Dispatchers.Default) {
                 val source = viewer.simplePaged.processPagedImage(item, buffer, viewer is L2RPagerViewer) {

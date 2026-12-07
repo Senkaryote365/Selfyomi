@@ -55,7 +55,7 @@ import mihon.data.cache.ChapterCache
 import nl.adaptivity.xmlutil.serialization.XML
 import okhttp3.Response
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.system.ImageUtil
+import tachiyomi.core.common.util.system.MediaUtil
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.core.metadata.comicinfo.COMIC_INFO_FILE
 import tachiyomi.core.metadata.comicinfo.ComicInfo
@@ -628,8 +628,8 @@ class Downloader(
             }
         } ?: return null
         chapterCache.removeImage(imageUrl)
-        val extension = tmpFile.openInputStream().use { ImageUtil.findImageType(it) } ?: return tmpFile
-        tmpFile.renameTo("$filename.${extension.extension}")
+        val extension = tmpFile.openInputStream().use { MediaUtil.findMediaExtension(it) } ?: return tmpFile
+        tmpFile.renameTo("$filename.$extension")
         return tmpFile
     }
 
@@ -641,8 +641,10 @@ class Downloader(
      * @param file the file where the image is already downloaded.
      */
     private fun getImageExtension(response: Response, file: UniFile): String {
-        val mime = response.body.contentType()?.run { if (type == "image") "image/$subtype" else null }
-        return ImageUtil.getExtensionFromMimeType(mime) { file.openInputStream() }
+        val mime = response.body.contentType()?.run {
+            if (type == "image" || type == "video") "$type/$subtype" else null
+        }
+        return MediaUtil.getExtensionFromMimeType(mime) { file.openInputStream() }
     }
 
     /**

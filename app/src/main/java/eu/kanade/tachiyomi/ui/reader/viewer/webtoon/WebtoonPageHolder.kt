@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import okio.Buffer
 import tachiyomi.core.common.util.system.ImageUtil
+import tachiyomi.core.common.util.system.MediaUtil
 import tachiyomi.core.common.util.system.logcat
 
 /**
@@ -101,6 +102,10 @@ class WebtoonPageHolder(
             marginEnd = viewer.recycler.sidePaddingPixels
             marginStart = viewer.recycler.sidePaddingPixels
         }
+    }
+
+    fun updateVideoPlaybackVisibility(visible: Boolean) {
+        frame.setVideoPlaybackActive(visible)
     }
 
     /**
@@ -180,10 +185,31 @@ class WebtoonPageHolder(
     private suspend fun setImage() {
         progressIndicator.setProgress(0)
 
-        val streamFn = page?.stream ?: return
+        val currentPage = page ?: return
+        if (currentPage.isVideo) {
+            withContext(Dispatchers.Main) {
+                frame.setVideo(currentPage, viewer.isHolderVisible(frame))
+                removeErrorLayout()
+            }
+            return
+        }
+
+        val streamFn = currentPage.stream ?: return
 
         try {
             val buffer = withContext(Dispatchers.IO) { streamFn().use { Buffer().readFrom(it) } }
+            val detectedVideo = withContext(Dispatchers.Default) {
+                MediaUtil.findVideoType(buffer.peek().inputStream()) != null
+            }
+            if (detectedVideo) {
+                currentPage.isVideo = true
+                withContext(Dispatchers.Main) {
+                    frame.setVideo(currentPage, viewer.isHolderVisible(frame))
+                    removeErrorLayout()
+                }
+                return
+            }
+
             // Splitting and merging decode the image, which is CPU work
             val (source, isAnimated) = withContext(Dispatchers.Default) {
                 val source = viewer.simpleLongStrip.page.processStripImage(buffer)
@@ -224,6 +250,7 @@ class WebtoonPageHolder(
     private fun onImageDecoded() {
         progressContainer.isVisible = false
         removeErrorLayout()
+        frame.post { viewer.updateVisibleVideoPlayback() }
     }
 
     /**

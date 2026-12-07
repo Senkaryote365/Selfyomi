@@ -19,6 +19,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mihon.data.cache.ChapterCache
+import tachiyomi.core.common.util.system.MediaUtil
 import java.io.FileNotFoundException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -288,7 +289,11 @@ internal class HttpPageLoader(
                 }
             }
 
+            val resolvedName = imageUrl.substringBefore('?').substringAfterLast('/')
             page.downloadStream = null
+            page.mediaName = resolvedName
+            page.mediaFile = file
+            page.isVideo = MediaUtil.isVideo(resolvedName) { file.inputStream() }
             page.stream = {
                 try {
                     file.inputStream()

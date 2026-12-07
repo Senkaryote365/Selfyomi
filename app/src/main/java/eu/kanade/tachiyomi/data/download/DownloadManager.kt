@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.storage.extension
-import tachiyomi.core.common.util.system.ImageUtil
+import tachiyomi.core.common.util.system.MediaUtil
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.chapter.interactor.GetChapter
@@ -171,7 +171,7 @@ class DownloadManager(
         val chapterDir = provider.findChapterDir(chapter.name, chapter.scanlator, chapter.url, manga.title, source)
         val files = withContext(Dispatchers.IO) {
             chapterDir?.listFiles().orEmpty()
-                .filter { it.isFile && ImageUtil.isImage(it.name) { it.openInputStream() } }
+                .filter { it.isFile && MediaUtil.isSupportedChapterMedia(it.name) { it.openInputStream() } }
         }
 
         if (files.isEmpty()) {

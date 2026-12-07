@@ -20,7 +20,7 @@ import eu.kanade.tachiyomi.util.storage.getUriCompat
 import logcat.LogPriority
 import okio.IOException
 import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.system.ImageUtil
+import tachiyomi.core.common.util.system.MediaUtil
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import java.io.ByteArrayInputStream
@@ -38,7 +38,7 @@ class ImageSaver(
     fun save(image: Image): Uri {
         val data = image.data
 
-        val type = ImageUtil.findImageType(data) ?: throw IllegalArgumentException("Not an image")
+        val type = MediaUtil.findMediaType(data) ?: throw IllegalArgumentException("Not a supported media file")
         val filename = DiskUtil.buildValidFilename("${image.name}.${type.extension}")
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || image.location !is Location.Pictures) {
@@ -67,21 +67,30 @@ class ImageSaver(
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun saveApi29(
         image: Image,
-        type: ImageUtil.ImageType,
+        type: MediaUtil.MediaType,
         filename: String,
         data: () -> InputStream,
     ): Uri {
         val isMimeTypeSupported = MimeTypeMap.getSingleton().hasMimeType(type.mime)
 
-        val pictureDir = if (isMimeTypeSupported) {
-            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        } else {
-            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val (mediaUri, baseDir) = when {
+            !isMimeTypeSupported -> {
+                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to
+                    Environment.DIRECTORY_DOCUMENTS
+            }
+            type is MediaUtil.MediaType.Video -> {
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to
+                    Environment.DIRECTORY_MOVIES
+            }
+            else -> {
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to
+                    Environment.DIRECTORY_PICTURES
+            }
         }
 
         val imageLocation = (image.location as Location.Pictures).relativePath
         val relativePath = listOf(
-            if (isMimeTypeSupported) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_DOCUMENTS,
+            baseDir,
             context.stringResource(MR.strings.app_name),
             imageLocation,
         ).joinToString(File.separator)
@@ -93,9 +102,9 @@ class ImageSaver(
             MediaStore.MediaColumns.DATE_MODIFIED to Clock.System.now().epochSeconds,
         )
 
-        val picture = findUriOrDefault(relativePath, filename) {
+        val picture = findUriOrDefault(mediaUri, relativePath, filename) {
             context.contentResolver.insert(
-                pictureDir,
+                mediaUri,
                 contentValues,
             ) ?: throw IOException(context.stringResource(MR.strings.error_saving_picture))
         }
@@ -117,7 +126,7 @@ class ImageSaver(
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    private fun findUriOrDefault(path: String, filename: String, default: () -> Uri): Uri {
+    private fun findUriOrDefault(collectionUri: Uri, path: String, filename: String, default: () -> Uri): Uri {
         val projection = arrayOf(
             MediaStore.MediaColumns._ID,
             MediaStore.MediaColumns.DISPLAY_NAME,
@@ -130,7 +139,7 @@ class ImageSaver(
         val normalizedPath = "${path.removeSuffix(File.separator)}${File.separator}"
 
         context.contentResolver.query(
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            collectionUri,
             projection,
             selection,
             arrayOf(normalizedPath, filename),
@@ -139,7 +148,7 @@ class ImageSaver(
             if (cursor != null && cursor.count >= 1) {
                 if (cursor.moveToFirst()) {
                     val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID))
-                    return ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+                    return ContentUris.withAppendedId(collectionUri, id)
                 }
             }
         }

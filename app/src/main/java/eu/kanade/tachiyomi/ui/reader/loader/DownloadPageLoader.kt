@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import mihon.core.archive.archiveReader
+import tachiyomi.core.common.util.system.MediaUtil
 import tachiyomi.domain.manga.model.Manga
 
 /**
@@ -50,16 +51,27 @@ internal class DownloadPageLoader(
     }
 
     private suspend fun getPagesFromArchive(file: UniFile): List<ReaderPage> {
-        val loader = ArchivePageLoader(file.archiveReader(context)).also { archivePageLoader = it }
+        val loader = ArchivePageLoader(file.archiveReader(context), context).also { archivePageLoader = it }
         return loader.getPages()
     }
 
     private suspend fun getPagesFromDirectory(): List<ReaderPage> {
         val pages = downloadManager.buildPageList(source, manga, chapter.chapter)
         return pages.map { page ->
-            ReaderPage(page.index, page.url, page.imageUrl) {
-                context.contentResolver.openInputStream(page.uri ?: Uri.EMPTY)!!
-            }.apply {
+            val pageUri = page.uri ?: Uri.EMPTY
+            val fileName = pageUri.lastPathSegment?.substringAfterLast('/')
+            val isVideoPage = MediaUtil.isVideo(fileName) {
+                context.contentResolver.openInputStream(pageUri)!!
+            }
+            ReaderPage(
+                index = page.index,
+                url = page.url,
+                imageUrl = page.imageUrl,
+                stream = { context.contentResolver.openInputStream(pageUri)!! },
+                mediaName = fileName,
+                mediaUri = pageUri,
+                isVideo = isVideoPage,
+            ).apply {
                 status = Page.State.Ready
             }
         }

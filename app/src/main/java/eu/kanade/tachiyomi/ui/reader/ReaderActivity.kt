@@ -89,6 +89,7 @@ import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.AddToLibraryFirst
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Error
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Success
+import eu.kanade.tachiyomi.ui.reader.loader.ReaderMotionCache
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
@@ -101,6 +102,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerEasing
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation.Action
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation.NavigationRegion
+import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewer
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.readerBackgroundColor
@@ -431,12 +433,16 @@ class ReaderActivity : BaseActivity() {
     override fun onDestroy() {
         super.onDestroy()
         viewer?.destroy()
+        if (!isChangingConfigurations) {
+            ReaderMotionCache.clearAll(applicationContext)
+        }
         menuToggleToast?.cancel()
         readingModeToast?.cancel()
     }
 
     override fun onPause() {
         viewModel.saveHistory()
+        viewer?.onPause()
         isAutoScrolling = false
         super.onPause()
     }
@@ -448,6 +454,7 @@ class ReaderActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.restartReadTimer()
+        viewer?.onResume()
         setMenuVisibility(viewModel.state.value.menuVisible)
     }
 
@@ -824,6 +831,21 @@ class ReaderActivity : BaseActivity() {
      * hides or disables the reader prev/next buttons if there's a prev or next chapter
      */
     private fun setChapters(viewerChapters: ViewerChapters) {
+        val hasMotionVideo = sequenceOf(
+            viewerChapters.currChapter,
+            viewerChapters.prevChapter,
+            viewerChapters.nextChapter,
+        ).filterNotNull().any { chapter ->
+            chapter.pages.orEmpty().any { it.isVideo }
+        }
+        if (hasMotionVideo && viewer is WebGpuViewer) {
+            val prevViewer = viewer
+            val readingMode = viewModel.getMangaReadingMode()
+            val fallbackViewer = ReadingMode.toViewer(readingMode, this, allowWebGpu = false)
+            prevViewer?.destroy()
+            viewerFlow.value = fallbackViewer
+        }
+
         isLoadingViewer = false
         viewer?.setChapters(viewerChapters)
 
@@ -937,6 +959,7 @@ class ReaderActivity : BaseActivity() {
 
         val intent = uri.toShareIntent(
             context = applicationContext,
+            type = if (page.isVideo) "video/*" else "image/*",
             message = stringResource(MR.strings.share_page_info, manga.title, chapter.name, page.number),
         )
         startActivityOrToast(intent)

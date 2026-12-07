@@ -40,6 +40,7 @@ import com.github.chrisbanes.photoview.PhotoView
 import eu.kanade.tachiyomi.data.coil.ImageDecoder
 import eu.kanade.tachiyomi.data.coil.cropBorders
 import eu.kanade.tachiyomi.data.coil.webtoonStrips
+import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.WebtoonStripImageView
 import eu.kanade.tachiyomi.util.system.animatorDurationScale
 import eu.kanade.tachiyomi.util.view.isVisibleOnScreen
@@ -79,6 +80,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         when (val view = pageView) {
             is ImageView -> view.colorFilter = filter
             is WebtoonStripImageView -> view.colorFilter = filter
+            is ReaderVideoView -> view.applyColorFilter(filter)
             // Drawn with its own paints: a layer takes the filter instead, as wide as the screen it fills.
             is SubsamplingScaleImageView -> view.setLayerType(
                 if (filter == null) LAYER_TYPE_NONE else LAYER_TYPE_HARDWARE,
@@ -95,6 +97,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
     var onImageLoadError: ((Throwable?) -> Unit)? = null
     var onScaleChanged: ((newScale: Float) -> Unit)? = null
     var onViewClicked: (() -> Unit)? = null
+    var onVideoControlPressChange: ((Boolean) -> Unit)? = null
 
     /**
      * For automatic background. Will be set as background color when [onImageLoaded] is called.
@@ -221,6 +224,19 @@ open class ReaderPageImageView @JvmOverloads constructor(
         }
     }
 
+    fun setVideo(page: ReaderPage, active: Boolean) {
+        prepareVideoView()
+        (pageView as? ReaderVideoView)?.apply {
+            isVisible = true
+            setPlaybackAllowed(active)
+            bind(page)
+        }
+    }
+
+    fun setVideoPlaybackActive(active: Boolean) {
+        (pageView as? ReaderVideoView)?.setPlaybackAllowed(active)
+    }
+
     fun recycle() {
         stripRequest?.dispose()
         stripRequest = null
@@ -229,6 +245,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
                 is SubsamplingScaleImageView -> it.recycle()
                 is AppCompatImageView -> it.dispose()
                 is WebtoonStripImageView -> it.recycle()
+                is ReaderVideoView -> it.release()
             }
             it.isVisible = false
         }
@@ -286,6 +303,20 @@ open class ReaderPageImageView @JvmOverloads constructor(
                 .withInterruptible(true)
                 .start()
         }
+    }
+
+    private fun prepareVideoView() {
+        if (pageView is ReaderVideoView) return
+        removeView(pageView)
+
+        pageView = ReaderVideoView(context, isWebtoon).apply {
+            onVideoLoaded = { this@ReaderPageImageView.onImageLoaded() }
+            onVideoError = { error -> this@ReaderPageImageView.onImageLoadError(error) }
+            onControlPressChange = { pressed -> this@ReaderPageImageView.onVideoControlPressChange?.invoke(pressed) }
+        }
+        val heightParam = if (isWebtoon) WRAP_CONTENT else MATCH_PARENT
+        addView(pageView, MATCH_PARENT, heightParam)
+        applyPageColorFilter()
     }
 
     private fun prepareNonAnimatedImageView() {

@@ -30,6 +30,16 @@ interface Viewer {
     fun Content(modifier: Modifier)
 
     /**
+     * Pauses active media playback when the reader is backgrounded.
+     */
+    fun onPause() {}
+
+    /**
+     * Resumes active media playback when the reader returns to the foreground.
+     */
+    fun onResume() {}
+
+    /**
      * Destroys this viewer. Called when leaving the reader or swapping viewers.
      */
     fun destroy() {}

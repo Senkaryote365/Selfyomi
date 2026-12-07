@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.ui.reader.model
 
+import android.net.Uri
 import eu.kanade.tachiyomi.source.model.Page
+import java.io.File
 import java.io.InputStream
 
 open class ReaderPage(
@@ -8,6 +10,11 @@ open class ReaderPage(
     url: String = "",
     imageUrl: String? = null,
     var stream: (() -> InputStream)? = null,
+    var mediaName: String? = null,
+    var mediaUri: Uri? = null,
+    var mediaFile: File? = null,
+    var motionScopeKey: String? = null,
+    var isVideo: Boolean = false,
 ) : Page(index, url, imageUrl, null) {
 
     open lateinit var chapter: ReaderChapter

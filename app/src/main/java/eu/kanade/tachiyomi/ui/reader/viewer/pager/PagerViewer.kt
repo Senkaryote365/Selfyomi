@@ -89,9 +89,15 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
      */
     private val adapter = PagerViewerAdapter(this, pagerItems)
 
+    private var isResumed = true
+
     private val tracker = PagerPageTracker(activity, pagerItems, ::setChaptersInternal) { page, forward ->
-        getPageHolder(page)?.onPageSelected(forward)
+        pager.children.filterIsInstance<PagerPageHolder>().forEach { holder ->
+            holder.setPageActive(isResumed && holder.item == page, forward)
+        }
     }
+
+    fun isPageActive(page: ReaderPage): Boolean = isResumed && tracker.currentPage == page
 
     private val pagerListener = object : ViewPager.SimpleOnPageChangeListener() {
         override fun onPageSelected(position: Int) {
@@ -157,8 +163,22 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        isResumed = false
+        pager.children.filterIsInstance<PagerPageHolder>().forEach { it.setVideoPlaybackActive(false) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isResumed = true
+        val activePage = tracker.currentPage as? ReaderPage ?: return
+        getPageHolder(activePage)?.setVideoPlaybackActive(true)
+    }
+
     override fun destroy() {
         super.destroy()
+        pager.children.filterIsInstance<PagerPageHolder>().forEach { it.recycle() }
         scope.cancel()
     }
 

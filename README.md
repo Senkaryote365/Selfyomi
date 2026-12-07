@@ -1,72 +1,54 @@
 <div align="center">
 
-<a href="https://mihon.app">
-    <img src="./.github/assets/logo.png" alt="Mihon logo" title="Mihon logo" width="80"/>
-</a>
+# Selfyomi Beta
 
-# Mihon [App](#)
+### Mobile-Native Manga, Comic & Motion-Picture Reader for Android
 
-### Full-featured reader
-Discover and read manga, webtoons, comics, and more – easier than ever on your Android device.
+An open-source Android fork of [Mihon](https://github.com/mihonapp/mihon) (Tachiyomi lineage) built to play **motion pictures natively inside chapters** — including mixed image and video panels packed inside `.cbz` archives, local directories, downloaded chapters, and online streams.
 
-[![Discord server](https://img.shields.io/discord/1195734228319617024.svg?label=&labelColor=6A7EC2&color=7389D8&logo=discord&logoColor=FFFFFF)](https://discord.gg/mihon)
-[![GitHub downloads](https://img.shields.io/github/downloads/mihonapp/mihon/total?label=downloads&labelColor=27303D&color=0D1117&logo=github&logoColor=FFFFFF&style=flat)](https://mihon.app/download)
-
-[![CI](https://img.shields.io/github/actions/workflow/status/mihonapp/mihon/build.yml?labelColor=27303D)](https://github.com/mihonapp/mihon/actions/workflows/build_push.yml)
-[![License: Apache-2.0](https://img.shields.io/github/license/mihonapp/mihon?labelColor=27303D&color=0877d2)](/LICENSE)
-[![Translation status](https://img.shields.io/weblate/progress/mihon?labelColor=27303D&color=946300)](https://hosted.weblate.org/engage/mihon/)
-
-## Download
-
-[![Mihon Stable](https://img.shields.io/github/release/mihonapp/mihon.svg?maxAge=3600&label=Stable&labelColor=06599d&color=043b69)](https://mihon.app/download)
-[![Mihon Beta](https://img.shields.io/github/v/release/mihonapp/mihon-preview.svg?maxAge=3600&label=Beta&labelColor=2c2c47&color=1c1c39)](https://mihon.app/download)
-
-*Requires Android 8.0 or higher.*
-
-## Features
-
-<div align="left">
-
-* Local reading of content.
-* A configurable reader with multiple viewers, reading directions and other settings.
-* Tracker support: [MangaBaka](https://mangabaka.org), [MyAnimeList](https://myanimelist.net/), [AniList](https://anilist.co/), [Kitsu](https://kitsu.app/), [MangaUpdates](https://mangaupdates.com), [Shikimori](https://shikimori.one), [Bangumi](https://bgm.tv/), and [Hikka](https://hikka.io/) support.
-* Categories to organize your library.
-* Light and dark themes.
-* Schedule updating your library for new chapters.
-* Create backups locally to read offline or to your desired cloud service.
-* Plus much more...
+*Requires Android 8.0 (API 26) or higher.*
 
 </div>
 
-## Contributing
+---
 
-[Code of conduct](./CODE_OF_CONDUCT.md) · [Contributing guide](./CONTRIBUTING.md)
+## Why Selfyomi Beta?
 
-Pull requests are welcome. For major changes, please open an issue first to discuss what you would like to change.
+Standard Tachiyomi / Mihon forks filter chapter pages strictly through static image decoders and reject video files inside `.cbz` archives or folders. **Selfyomi Beta** extends the archive, directory, download, and reader pipelines so motion clips and animated panels play inline right beside manga/comic pages.
 
-Before reporting a new issue, take a look at the [FAQ](https://mihon.app/docs/faq/general), the [changelog](https://mihon.app/changelogs/) and the already opened [issues](https://github.com/mihonapp/mihon/issues); if you got any questions, join our [Discord server](https://discord.gg/mihon).
+## Key Features
 
+- **Native In-Chapter Motion Playback** (`TextureView` + hardware `MediaPlayer`):
+  - **Video containers**: `.mp4`, `.m4v`, `.webm`, `.mkv`, `.mov`, `.3gp` (by filename or ISO-BMFF / EBML magic-byte sniffing)
+  - **Animated images**: `.gif`, multi-frame `.webp` & `.heif` (Android 9+), and animated `.avif` (Android 12+)
+- **Archive & Mixed-Format Chapters**:
+  - Reads `.cbz`, `.zip`, `.cb7`, `.cbr`, and local folders containing mixed static images + motion videos in natural sort order while skipping metadata files (`ComicInfo.xml`, `.nomedia`)
+  - Lazily extracts archive video streams via bounded cache (`ReaderMotionCache`) and plays local folder / downloaded video URIs directly without loading large videos into RAM
+- **Reader Integration**:
+  - Works in **Webtoon / Long Strip**, **Continuous Vertical**, and **Paged** (`LTR`, `RTL`, `Vertical`) viewers with automatic fallback from the experimental WebGPU image renderer when chapters contain video
+  - Aspect-ratio-aware sizing, seamless looping, play/pause + session-wide mute controls, bottom progress bar, color-filter compatibility, and automatic pause/resume on scroll, page change, or app backgrounding
+  - Supports **Save** (`MediaStore.Video.Media`), **Share** (`video/*`), and **Set as cover** (extracts a keyframe from video pages; `LocalSource` cover discovery continues picking static images cleanly)
 
-### Repositories
+## Building & Testing
 
-[![mihonapp/website - GitHub](https://github-stats-extended.vercel.app/api/pin/?username=mihonapp&repo=website&bg_color=161B22&text_color=c9d1d9&title_color=0877d2&icon_color=0877d2&border_radius=8&hide_border=true&description_lines_count=2)](https://github.com/mihonapp/website/)
-[![mihonapp/bitmap.kt - GitHub](https://github-stats-extended.vercel.app/api/pin/?username=mihonapp&repo=bitmap.kt&bg_color=161B22&text_color=c9d1d9&title_color=0877d2&icon_color=0877d2&border_radius=8&hide_border=true&description_lines_count=2)](https://github.com/mihonapp/bitmap.kt/)
+```powershell
+# Run formatting/lint checks, unit tests, migration checks, and build debug APKs
+.\gradlew.bat spotlessCheck testDebugUnitTest verifySqlDelightMigration assembleDebug
+```
 
-### Credits
+Debug APKs are generated under `app/build/outputs/apk/debug/` (`app-arm64-v8a-debug.apk`, `app-universal-debug.apk`, etc.).
 
-Thank you to all the people who have contributed!
+## Repository Highlights
 
-<a href="https://github.com/mihonapp/mihon/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=mihonapp/mihon" alt="Mihon app contributors" title="Mihon app contributors" width="800"/>
-</a>
+- `core/common/.../util/system/MediaUtil.kt` & `ImageUtil.kt` — case-insensitive media detection and video container sniffing
+- `app/.../ui/reader/loader/` — `ChapterMediaSelector`, `ArchivePageLoader`, `DirectoryPageLoader`, `DownloadPageLoader`, `HttpPageLoader`, `ReaderMotionCache`
+- `app/.../ui/reader/viewer/` — `ReaderVideoView`, `MotionPlaybackState`, `ReaderPageImageView`, and `PagerViewer` / `WebtoonViewer` lifecycle sync
 
-### Disclaimer
+## Attribution & License
 
-The developer(s) of this application does not have any affiliation with the content providers available, and this application hosts zero content.
+Selfyomi Beta is forked from [Mihon](https://github.com/mihonapp/mihon) under the Apache License, Version 2.0, with distinct `applicationId` (`app.selfyomi.beta`), branding (`Selfyomi Beta`), and disabled upstream update checks.
 
-### License
-
-<pre>
+```
 Copyright © 2015 Javier Tomás
 Copyright © 2024 Mihon Open Source Project
 
@@ -81,6 +63,4 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
-</pre>
-
-</div>
+```

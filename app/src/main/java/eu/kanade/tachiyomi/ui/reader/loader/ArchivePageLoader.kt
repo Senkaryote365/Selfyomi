@@ -1,28 +1,37 @@
 package eu.kanade.tachiyomi.ui.reader.loader
 
+import android.content.Context
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
-import eu.kanade.tachiyomi.util.lang.compareToCaseInsensitiveNaturalOrder
 import mihon.core.archive.ArchiveReader
-import tachiyomi.core.common.util.system.ImageUtil
+import java.util.UUID
 
 /**
  * Loader used to load a chapter from an archive file.
  */
-internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader() {
+internal class ArchivePageLoader(
+    private val reader: ArchiveReader,
+    private val cacheContext: Context? = null,
+) : PageLoader() {
     override var isLocal: Boolean = true
 
+    private val motionScopeKey = "archive_${UUID.randomUUID()}"
+
     override suspend fun getPages(): List<ReaderPage> = reader.useEntries { entries ->
-        entries
-            .filter { it.isFile && ImageUtil.isImage(it.name) { reader.getInputStream(it.name)!! } }
-            .sortedWith { f1, f2 -> f1.name.compareToCaseInsensitiveNaturalOrder(f2.name) }
-            .mapIndexed { i, entry ->
-                ReaderPage(i).apply {
-                    stream = { reader.getInputStream(entry.name)!! }
-                    status = Page.State.Ready
-                }
+        ChapterMediaSelector.selectOrdered(
+            entries = entries,
+            isFile = { it.isFile },
+            nameOf = { it.name },
+            openStream = { reader.getInputStream(it.name)!! },
+        ).mapIndexed { i, media ->
+            ReaderPage(i).apply {
+                stream = { reader.getInputStream(media.name)!! }
+                mediaName = media.name
+                motionScopeKey = this@ArchivePageLoader.motionScopeKey
+                isVideo = media.isVideo
+                status = Page.State.Ready
             }
-            .toList()
+        }
     }
 
     override suspend fun loadPage(page: ReaderPage) {
@@ -31,6 +40,7 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
 
     override fun recycle() {
         super.recycle()
+        cacheContext?.let { ReaderMotionCache.clearScope(it, motionScopeKey) }
         reader.close()
     }
 }

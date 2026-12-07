@@ -34,11 +34,19 @@ import kotlin.math.min
 
 object ImageUtil {
 
+    fun isImageExtension(name: String?): Boolean {
+        val fileName = name?.substringAfterLast('/')?.substringAfterLast('\\') ?: return false
+        val dotIndex = fileName.lastIndexOf('.')
+        if (dotIndex <= 0 || dotIndex >= fileName.lastIndex) return false
+        val extension = fileName.substring(dotIndex + 1).lowercase(Locale.ROOT)
+        val normalized = if (extension == "jpeg") "jpg" else extension
+        return ImageType.entries.any { it.extension == normalized }
+    }
+
     fun isImage(name: String?, openStream: (() -> InputStream)? = null): Boolean {
         if (name == null) return false
 
-        val extension = name.substringAfterLast('.')
-        return ImageType.entries.any { it.extension == extension } || openStream?.let { findImageType(it) } != null
+        return isImageExtension(name) || openStream?.let { findImageType(it) } != null
     }
 
     fun findImageType(openStream: () -> InputStream): ImageType? {
@@ -66,7 +74,10 @@ object ImageUtil {
     }
 
     fun getExtensionFromMimeType(mime: String?, openStream: () -> InputStream): String {
-        val type = mime?.let { ImageType.entries.find { it.mime == mime } } ?: findImageType(openStream)
+        val normalized = mime?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+        val type = normalized?.let { m ->
+            if (m == "image/jpg") ImageType.JPEG else ImageType.entries.find { it.mime == m }
+        } ?: findImageType(openStream)
         return type?.extension ?: "jpg"
     }
 
@@ -77,6 +88,10 @@ object ImageUtil {
                 ImageType.GIF -> true
                 ImageType.WEBP, ImageType.HEIF -> {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+                    ImageDecoder.open(source.peek().inputStream()).use { dec -> dec.pages > 1 }
+                }
+                ImageType.AVIF -> {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
                     ImageDecoder.open(source.peek().inputStream()).use { dec -> dec.pages > 1 }
                 }
 

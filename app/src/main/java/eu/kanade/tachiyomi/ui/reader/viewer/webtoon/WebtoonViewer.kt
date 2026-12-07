@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.viewer.webtoon
 
 import android.graphics.ColorFilter
+import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import androidx.compose.runtime.Composable
@@ -11,6 +12,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidColorFilter
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
+import androidx.core.view.children
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView
@@ -26,6 +28,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.collectChanges
 import eu.kanade.tachiyomi.ui.reader.viewer.mouseWheelInput
+import eu.kanade.tachiyomi.util.view.isVisibleOnScreen
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import mihon.app.di.appGraph
@@ -99,6 +102,8 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
         readerPreferences.readerHideThreshold.get().threshold,
     )
 
+    private var isResumed = true
+
     init {
         recycler.sidePaddingPercent = simpleLongStrip.page.sidePadding
         recycler.setItemViewCacheSize(RECYCLER_VIEW_CACHE_SIZE)
@@ -112,6 +117,7 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
             object : RecyclerView.OnScrollListener() {
                 override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                     onScrolled()
+                    updateVisibleVideoPlayback()
                     tracker.onScrolledBy(
                         dy = dy.toFloat(),
                         firstVisible = layoutManager.findFirstVisibleItemPosition(),
@@ -120,6 +126,22 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
                 }
             },
         )
+        recycler.addOnChildAttachStateChangeListener(
+            object : RecyclerView.OnChildAttachStateChangeListener {
+                override fun onChildViewAttachedToWindow(view: View) {
+                    val holder = recycler.getChildViewHolder(view) as? WebtoonPageHolder ?: return
+                    holder.updateVideoPlaybackVisibility(isHolderVisible(view))
+                }
+
+                override fun onChildViewDetachedFromWindow(view: View) {
+                    val holder = recycler.getChildViewHolder(view) as? WebtoonPageHolder ?: return
+                    holder.updateVideoPlaybackVisibility(false)
+                }
+            },
+        )
+        recycler.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateVisibleVideoPlayback()
+        }
         recycler.tapListener = { event ->
             val viewPosition = IntArray(2)
             recycler.getLocationOnScreen(viewPosition)
@@ -214,11 +236,35 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
         recycler.scrollBy(0, pixels)
     }
 
+    fun isHolderVisible(view: View): Boolean = isResumed && view.isVisibleOnScreen()
+
+    fun updateVisibleVideoPlayback() {
+        for (child in recycler.children) {
+            val holder = recycler.getChildViewHolder(child) as? WebtoonPageHolder ?: continue
+            holder.updateVideoPlaybackVisibility(isHolderVisible(child))
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        isResumed = false
+        updateVisibleVideoPlayback()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isResumed = true
+        updateVisibleVideoPlayback()
+    }
+
     /**
      * Destroys this viewer. Called when leaving the reader or swapping viewers.
      */
     override fun destroy() {
         super.destroy()
+        for (child in recycler.children) {
+            (recycler.getChildViewHolder(child) as? WebtoonPageHolder)?.recycle()
+        }
         scope.cancel()
     }
 
