@@ -159,7 +159,10 @@ class ReaderVideoView(
         setTextColor(Color.WHITE)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         setPadding(6.dpToPx, 0, 8.dpToPx, 0)
-        gravity = Gravity.CENTER_VERTICAL
+        gravity = Gravity.CENTER
+        maxLines = 1
+        includeFontPadding = false
+        layoutParams = LinearLayout.LayoutParams(96.dpToPx, 28.dpToPx)
         text = "MOTION"
     }
 
@@ -665,4 +668,4 @@ class ReaderVideoView(
 }
 
 private const val PROGRESS_MAX = 1000
-private const val PROGRESS_POLL_MS = 120L
+private const val PROGRESS_POLL_MS = 250L

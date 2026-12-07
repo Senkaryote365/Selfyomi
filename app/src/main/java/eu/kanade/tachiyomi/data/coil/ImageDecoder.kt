@@ -213,9 +213,12 @@ class ImageDecoder(private val resources: ImageSource, private val options: Opti
                         -> true
 
                         ImageDecoder.Format.PNG,
+                        -> dec.isAnimated
+
+                        // Let Coil's platform AnimatedImageDecoder / GifDecoder animate GIF and WebP natively.
                         ImageDecoder.Format.GIF,
                         ImageDecoder.Format.WEBP,
-                        -> dec.isAnimated
+                        -> false
 
                         else -> false
                     }

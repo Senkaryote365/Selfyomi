@@ -76,7 +76,7 @@ class ReaderAnimatedGpuView(
     )
 
     private var mainScope = MainScope()
-    private val decodeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+    private val decodeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var encodedBytes: ByteArray? = null
@@ -444,6 +444,17 @@ class ReaderAnimatedGpuView(
             scheduleVsyncOnGl()
             return
         }
+        if (!isVramCacheDisabled && cachedTextures.size > 1 && decodeJob?.isActive != true) {
+            // Interrupted mid-loop before all frames were cached; drop partial frames 1..k cleanly.
+            val staleIds = IntArray(cachedTextures.size - 1) { cachedTextures[it + 1].textureId }
+            GLES20.glDeleteTextures(staleIds.size, staleIds, 0)
+            while (cachedTextures.size > 1) {
+                cachedTextures.removeAt(cachedTextures.lastIndex)
+            }
+            cachedVramBytes = imageWidth.toLong() * imageHeight.toLong() * 4L
+            cachedTexIndex = 0
+            nextFrameDueNanos = 0L
+        }
         startStreamingDecoderIfNeeded()
         scheduleVsyncOnGl()
     }
@@ -472,6 +483,8 @@ class ReaderAnimatedGpuView(
                     if (decoder.hasNext) {
                         decoder.decodeNext().close()
                     }
+                    var expectedVramBytes = imageWidth.toLong() * imageHeight.toLong() * 4L
+                    var canCacheWholeLoop = expectedVramBytes in 1L..MAX_VRAM_CACHE_BYTES
                     var decodedCount = 0
                     while (isActive && isPlaybackAllowed && isBound) {
                         if (!decoder.hasNext) {
@@ -479,9 +492,13 @@ class ReaderAnimatedGpuView(
                         }
                         val frame = decoder.decodeNext()
                         val frameIndex = frame.index
-                        if (decodedCount > 0 && frameIndex == 0 && !isVramCacheDisabled && cachedTextures.size > 1) {
+                        if (frameIndex == 0 && decodedCount == 0) {
+                            // Single-frame image; frame 0 is already displayed cleanly.
                             frame.close()
-                            isVramCacheComplete = true
+                            return@launch
+                        }
+                        if (decodedCount > 0 && frameIndex == 0 && canCacheWholeLoop) {
+                            frame.close()
                             queue.send(ProducedGpuItem.CacheCompleted)
                             return@launch
                         }
@@ -491,6 +508,12 @@ class ReaderAnimatedGpuView(
                                 srcH = decoded.height,
                                 maxDim = maxGpuTextureSize,
                             )
+                            if (canCacheWholeLoop) {
+                                expectedVramBytes += targetW.toLong() * targetH.toLong() * 4L
+                                if (expectedVramBytes > MAX_VRAM_CACHE_BYTES) {
+                                    canCacheWholeLoop = false
+                                }
+                            }
                             extractFramePacket(
                                 frame = decoded,
                                 targetWidth = targetW,
@@ -639,16 +662,21 @@ class ReaderAnimatedGpuView(
             }
         } else if (frameTimeNanos >= nextFrameDueNanos) {
             var item = frameChannel?.tryReceive()?.getOrNull()
-            while (item is ProducedGpuItem.Frame && frameTimeNanos > nextFrameDueNanos + item.packet.delayNs) {
-                val newer = frameChannel?.tryReceive()?.getOrNull() ?: break
-                nextFrameDueNanos += item.packet.delayNs
-                returnPoolBuffer(item.packet)
-                item = newer
+            // Only skip queued frames once streaming mode is active; while populating the VRAM loop,
+            // every frame must upload in order before CacheCompleted arrives.
+            if (isVramCacheDisabled) {
+                while (item is ProducedGpuItem.Frame && frameTimeNanos > nextFrameDueNanos + item.packet.delayNs) {
+                    val newer = frameChannel?.tryReceive()?.getOrNull() ?: break
+                    nextFrameDueNanos += item.packet.delayNs
+                    returnPoolBuffer(item.packet)
+                    item = newer
+                }
             }
             when (item) {
                 is ProducedGpuItem.CacheCompleted -> {
-                    cachedTexIndex = 0
-                    if (cachedTextures.isNotEmpty()) {
+                    if (!isVramCacheDisabled && cachedTextures.size > 1) {
+                        isVramCacheComplete = true
+                        cachedTexIndex = 0
                         nextFrameDueNanos = frameTimeNanos + cachedTextures[0].delayNs
                         needsDraw = true
                     }
@@ -683,7 +711,7 @@ class ReaderAnimatedGpuView(
         val texId = createRgbaTexture(packet.width, packet.height, packet.buffer)
         cachedTextures += CachedGpuTexture(texId, packet.delayNs)
         cachedVramBytes = packet.width.toLong() * packet.height.toLong() * 4L
-        isVramCacheDisabled = cachedVramBytes > MAX_VRAM_CACHE_BYTES / 2L
+        isVramCacheDisabled = cachedVramBytes > MAX_VRAM_CACHE_BYTES
         isVramCacheComplete = false
         cachedTexIndex = 0
         hasRenderedFirstFrame = true
@@ -1007,7 +1035,7 @@ class ReaderAnimatedGpuView(
         private const val DEFAULT_FRAME_DELAY_MS = 16
         private const val DEFAULT_FRAME_DELAY_NS = DEFAULT_FRAME_DELAY_MS * 1_000_000L
         private const val MAX_TEXTURE_SIZE_CAP = 2560
-        private const val MAX_VRAM_CACHE_BYTES = 96L * 1024 * 1024
+        private const val MAX_VRAM_CACHE_BYTES = 160L * 1024 * 1024
         private const val PREFETCH_CAPACITY = 4
         private const val MAX_ZOOM_SCALE = 5F
         private const val PAN_STEP_NDC = 0.5F
