@@ -55,6 +55,11 @@ data object SettingsReaderScreen : SearchableSettings {
                 title = stringResource(MR.strings.pref_animated_page_speed),
             ),
             Preference.PreferenceItem.SwitchPreference(
+                preference = readerPref.min60FpsAnimatedPages,
+                title = stringResource(MR.strings.pref_animated_min_60fps),
+                subtitle = stringResource(MR.strings.pref_animated_min_60fps_summary),
+            ),
+            Preference.PreferenceItem.SwitchPreference(
                 preference = readerPref.showReadingMode,
                 title = stringResource(MR.strings.pref_show_reading_mode),
                 subtitle = stringResource(MR.strings.pref_show_reading_mode_summary),

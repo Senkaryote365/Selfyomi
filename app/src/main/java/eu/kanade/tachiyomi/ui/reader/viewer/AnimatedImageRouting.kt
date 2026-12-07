@@ -57,16 +57,21 @@ internal object AnimatedImageRouting {
         length: Int,
         sdkInt: Int,
         speedMultiplier: Float = 1f,
+        min60Fps: Boolean = false,
     ): Boolean {
-        return shouldUsePlatformAnimatedDrawable(probe(bytes, length), sdkInt, speedMultiplier)
+        return shouldUsePlatformAnimatedDrawable(probe(bytes, length), sdkInt, speedMultiplier, min60Fps)
     }
 
     fun shouldUsePlatformAnimatedDrawable(
         probe: AnimatedProbeResult,
         sdkInt: Int,
         speedMultiplier: Float = 1f,
+        min60Fps: Boolean = false,
     ): Boolean {
         if (sdkInt < Build.VERSION_CODES.P) return false
+        // Standard GIF uses centiseconds (10ms steps) so it cannot represent 16ms (60fps),
+        // and WEBP/re-timed playback needs exact millisecond Choreographer pacing on GPU view.
+        if (min60Fps) return false
         val safeSpeed = speedMultiplier.coerceIn(0.25f, 8f)
         return when (probe.format) {
             AnimatedFormat.WEBP -> safeSpeed <= 1.01f

@@ -245,8 +245,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
         if (isAnimated) {
             animatedPrepJob?.cancel()
             val speed = (config.animatedPageSpeedPercent / 100f).coerceIn(0.25f, 8f)
+            val min60Fps = config.min60FpsAnimatedPages
             val probe = AnimatedImageRouting.probe(source)
-            if (AnimatedImageRouting.shouldUsePlatformAnimatedDrawable(probe, Build.VERSION.SDK_INT, speed)) {
+            if (AnimatedImageRouting.shouldUsePlatformAnimatedDrawable(probe, Build.VERSION.SDK_INT, speed, min60Fps)) {
                 prepareAnimatedImageView()
                 setAnimatedImageWithSpeed(source, config, probe.format, speed)
             } else {
@@ -548,6 +549,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
                     rawBytes.size,
                     Build.VERSION.SDK_INT,
                     speed,
+                    config.min60FpsAnimatedPages,
                 )
                 val finalBytes = if (fits) {
                     AnimatedImageRouting.rewriteGifFrameDelays(rawBytes, speed)
@@ -567,7 +569,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
                         setAnimatedImage(Buffer().write(payload), config)
                     }
                     isVisible = true
-                    bind(payload, isMediaPlaybackActive, speed)
+                    bind(payload, isMediaPlaybackActive, speed, config.min60FpsAnimatedPages)
                 }
             }
         }
@@ -581,7 +583,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
                 setAnimatedImage(fallbackSource, config)
             }
             isVisible = true
-            bindSource(source.peek(), isMediaPlaybackActive, speed)
+            bindSource(source.peek(), isMediaPlaybackActive, speed, config.min60FpsAnimatedPages)
         }
     }
 
@@ -692,6 +694,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         val zoomStartPosition: ZoomStartPosition = ZoomStartPosition.CENTER,
         val landscapeZoom: Boolean = false,
         val animatedPageSpeedPercent: Int = 100,
+        val min60FpsAnimatedPages: Boolean = true,
     )
 
     enum class ZoomStartPosition {

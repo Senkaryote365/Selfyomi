@@ -93,6 +93,9 @@ class ReaderAnimatedGpuView(
     private var speedMultiplier = 1f
 
     @Volatile
+    private var min60Fps = true
+
+    @Volatile
     private var bindGeneration = 0
 
     @Volatile
@@ -318,11 +321,13 @@ class ReaderAnimatedGpuView(
         )
     }
 
-    fun bind(bytes: ByteArray, active: Boolean, speedMultiplier: Float = 1f) {
+    fun bind(bytes: ByteArray, active: Boolean, speedMultiplier: Float = 1f, min60Fps: Boolean = false) {
+        this.min60Fps = min60Fps
         startInitialBind(bytes = bytes, source = null, active = active, speedMultiplier = speedMultiplier)
     }
 
-    fun bindSource(source: BufferedSource, active: Boolean, speedMultiplier: Float = 1f) {
+    fun bindSource(source: BufferedSource, active: Boolean, speedMultiplier: Float = 1f, min60Fps: Boolean = false) {
+        this.min60Fps = min60Fps
         startInitialBind(bytes = null, source = source, active = active, speedMultiplier = speedMultiplier)
     }
 
@@ -684,7 +689,7 @@ class ReaderAnimatedGpuView(
     }
 
     private fun frameDelayNs(rawDelayMs: Int): Long {
-        return normalizeDelayMs(rawDelayMs, speedMultiplier) * 1_000_000L
+        return normalizeDelayMs(rawDelayMs, speedMultiplier, min60Fps) * 1_000_000L
     }
 
     private fun onGlVsyncFrame(frameTimeNanos: Long) {
@@ -1124,8 +1129,9 @@ class ReaderAnimatedGpuView(
             }
         """
 
-        fun normalizeDelayMs(durationMs: Int, speedMultiplier: Float = 1f): Int {
-            val baseMs = if (durationMs <= 0) DEFAULT_FRAME_DELAY_MS else durationMs
+        fun normalizeDelayMs(durationMs: Int, speedMultiplier: Float = 1f, min60Fps: Boolean = false): Int {
+            val rawBaseMs = if (durationMs <= 0) DEFAULT_FRAME_DELAY_MS else durationMs
+            val baseMs = if (min60Fps) rawBaseMs.coerceAtMost(DEFAULT_FRAME_DELAY_MS) else rawBaseMs
             val safeSpeed = speedMultiplier.coerceIn(MIN_SPEED_MULTIPLIER, MAX_SPEED_MULTIPLIER)
             val scaledMs = (baseMs / safeSpeed).roundToInt()
             val minDelay = if (safeSpeed > 1.01f) MIN_BOOSTED_FRAME_DELAY_MS else MIN_FRAME_DELAY_MS

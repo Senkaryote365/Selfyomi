@@ -173,7 +173,9 @@ class WebtoonViewer(val activity: ReaderActivity, val isContinuous: Boolean = tr
             if (old != null && old.theme != new.theme) {
                 ActivityCompat.recreate(activity)
             }
-            if (old != null && old.animatedPageSpeedPercent != new.animatedPageSpeedPercent) {
+            val speedChanged = old != null && old.animatedPageSpeedPercent != new.animatedPageSpeedPercent
+            val fpsChanged = old != null && old.min60FpsAnimatedPages != new.min60FpsAnimatedPages
+            if (speedChanged || fpsChanged) {
                 refreshAdapter()
             }
         }

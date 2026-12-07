@@ -1631,7 +1631,8 @@ open class WebGpuViewer(
 
     private fun scaleAnimationDurationMs(rawDurationMs: Int): Int {
         val speed = (general.animatedPageSpeedPercent / 100f).coerceIn(0.25f, 8f)
-        val baseMs = if (rawDurationMs <= 0) 16 else rawDurationMs
+        val rawBaseMs = if (rawDurationMs <= 0) 16 else rawDurationMs
+        val baseMs = if (general.min60FpsAnimatedPages) rawBaseMs.coerceAtMost(16) else rawBaseMs
         return (baseMs / speed).roundToInt().coerceAtLeast(10)
     }
 

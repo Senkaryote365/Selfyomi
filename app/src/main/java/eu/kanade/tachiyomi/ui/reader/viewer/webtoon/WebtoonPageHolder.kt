@@ -226,6 +226,7 @@ class WebtoonPageHolder(
                         minimumScaleType = SubsamplingScaleImageView.SCALE_TYPE_FIT_WIDTH,
                         cropBorders = viewer.longStrip.cropBorders,
                         animatedPageSpeedPercent = viewer.general.animatedPageSpeedPercent,
+                        min60FpsAnimatedPages = viewer.general.min60FpsAnimatedPages,
                     ),
                 )
                 removeErrorLayout()

@@ -41,6 +41,8 @@ class ReaderPreferences(
 
     val animatedPageSpeedPercent: Preference<Int> = preferenceStore.getInt("pref_animated_page_speed_percent", 100)
 
+    val min60FpsAnimatedPages: Preference<Boolean> = preferenceStore.getBoolean("pref_min_60fps_animated_pages", true)
+
     val showPageNumber: Preference<Boolean> = preferenceStore.getBoolean("pref_show_page_number_key", true)
 
     val verticalNavigator: Preference<Set<ReadingMode>> = preferenceStore.getEnumSet(

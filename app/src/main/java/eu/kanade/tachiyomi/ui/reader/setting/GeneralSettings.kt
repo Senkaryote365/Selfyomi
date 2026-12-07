@@ -18,6 +18,7 @@ data class GeneralSettings(
     val alwaysShowChapterTransition: Boolean,
     val navigationOverlayOnStart: Boolean,
     val animatedPageSpeedPercent: Int = 100,
+    val min60FpsAnimatedPages: Boolean = true,
 ) {
     val automaticBackground: Boolean
         get() = theme == ReaderPreferences.ReaderTheme.AUTOMATIC

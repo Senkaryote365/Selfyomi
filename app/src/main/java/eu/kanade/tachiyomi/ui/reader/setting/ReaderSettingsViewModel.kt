@@ -81,6 +81,7 @@ class ReaderSettingsViewModel(
         preferences.alwaysShowChapterTransition,
         preferences.showNavigationOverlayOnStart,
         preferences.animatedPageSpeedPercent,
+        preferences.min60FpsAnimatedPages,
     ) {
         GeneralSettings(
             theme = ReaderPreferences.ReaderTheme.fromValue(readerTheme.get()),
@@ -97,6 +98,7 @@ class ReaderSettingsViewModel(
             alwaysShowChapterTransition = alwaysShowChapterTransition.get(),
             navigationOverlayOnStart = showNavigationOverlayOnStart.get(),
             animatedPageSpeedPercent = animatedPageSpeedPercent.get(),
+            min60FpsAnimatedPages = min60FpsAnimatedPages.get(),
         )
     }
 

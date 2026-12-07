@@ -68,6 +68,13 @@ internal fun ColumnScope.GeneralPage(viewModel: ReaderSettingsViewModel) {
         }
     }
 
+    val min60FpsAnimatedPages by viewModel.preferences.min60FpsAnimatedPages.collectAsState()
+    CheckboxItem(
+        label = stringResource(MR.strings.pref_animated_min_60fps),
+        checked = min60FpsAnimatedPages,
+        onClick = { viewModel.preferences.min60FpsAnimatedPages.set(!min60FpsAnimatedPages) },
+    )
+
     CheckboxItem(
         label = stringResource(MR.strings.pref_show_page_number),
         pref = viewModel.preferences.showPageNumber,

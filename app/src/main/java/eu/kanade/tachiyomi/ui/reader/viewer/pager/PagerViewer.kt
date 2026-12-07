@@ -144,9 +144,10 @@ abstract class PagerViewer(val activity: ReaderActivity) : Viewer {
         }
 
         settingsViewModel.general.collectChanges(scope) { old, new ->
-            if (old != null &&
-                (old.theme != new.theme || old.animatedPageSpeedPercent != new.animatedPageSpeedPercent)
-            ) {
+            val themeChanged = old != null && old.theme != new.theme
+            val speedChanged = old != null && old.animatedPageSpeedPercent != new.animatedPageSpeedPercent
+            val fpsChanged = old != null && old.min60FpsAnimatedPages != new.min60FpsAnimatedPages
+            if (themeChanged || speedChanged || fpsChanged) {
                 refreshAdapter()
             }
         }

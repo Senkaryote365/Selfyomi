@@ -431,6 +431,8 @@
     <string name="animated_page_speed_2x">2x</string>
     <string name="animated_page_speed_4x">4x</string>
     <string name="animated_page_speed_8x">8x</string>
+    <string name="pref_animated_min_60fps">Minimum 60 FPS animated pages</string>
+    <string name="pref_animated_min_60fps_summary">Play all animated pages at 60 FPS or faster using GPU frame timing</string>
     <string name="pref_show_page_number">Show page number</string>
     <string name="pref_vertical_navigator">Use vertical chapter navigator in</string>
     <string name="pref_vertical_navigator_height">Vertical navigator height</string>

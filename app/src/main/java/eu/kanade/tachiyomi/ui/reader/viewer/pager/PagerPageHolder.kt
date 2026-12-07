@@ -218,6 +218,7 @@ class PagerPageHolder(
                         zoomStartPosition = viewer.imageZoomType,
                         landscapeZoom = viewer.paged.page.landscapeZoom,
                         animatedPageSpeedPercent = viewer.general.animatedPageSpeedPercent,
+                        min60FpsAnimatedPages = viewer.general.min60FpsAnimatedPages,
                     ),
                 )
                 if (!isAnimated) {
