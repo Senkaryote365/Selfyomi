@@ -414,6 +414,7 @@ class ReaderPreferences(
             100 to MR.strings.animated_page_speed_1x,
             200 to MR.strings.animated_page_speed_2x,
             400 to MR.strings.animated_page_speed_4x,
+            800 to MR.strings.animated_page_speed_8x,
         )
 
         val TapZones = listOf(

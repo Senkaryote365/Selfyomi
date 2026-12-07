@@ -1085,13 +1085,13 @@ class ReaderAnimatedGpuView(
 
     companion object {
         private const val MIN_FRAME_DELAY_MS = 8
-        private const val MIN_BOOSTED_FRAME_DELAY_MS = 4
+        private const val MIN_BOOSTED_FRAME_DELAY_MS = 2
         private const val DEFAULT_FRAME_DELAY_MS = 16
         private const val MAX_TEXTURE_SIZE_CAP = 2560
         private const val MAX_VRAM_CACHE_BYTES = 160L * 1024 * 1024
         private const val PREFETCH_CAPACITY = 4
-        private const val MAX_CATCHUP_STEPS = 8
-        private const val MAX_STREAM_SKIPS = 4
+        private const val MAX_CATCHUP_STEPS = 16
+        private const val MAX_STREAM_SKIPS = 8
         private const val MIN_SPEED_MULTIPLIER = 0.25f
         private const val MAX_SPEED_MULTIPLIER = 8f
         private const val MAX_ZOOM_SCALE = 5F

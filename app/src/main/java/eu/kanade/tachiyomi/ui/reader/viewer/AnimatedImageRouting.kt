@@ -83,7 +83,11 @@ internal object AnimatedImageRouting {
                     } else if (probe.minGifDelayCs <= 0) {
                         false
                     } else {
-                        val minPlatformCs = if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) 1f else 2f
+                        val minPlatformCs = if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && safeSpeed <= 4.01f) {
+                            1f
+                        } else {
+                            2f
+                        }
                         (probe.minGifDelayCs / safeSpeed) >= minPlatformCs
                     }
                 }

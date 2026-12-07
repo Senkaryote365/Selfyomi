@@ -47,13 +47,20 @@ class ReaderAnimatedRoutingTest {
         AnimatedImageRouting.shouldUsePlatformAnimatedDrawable(gif100Fps, gif100Fps.size, 34) shouldBe true
         AnimatedImageRouting.shouldUsePlatformAnimatedDrawable(gifZeroDelay, gifZeroDelay.size, 35) shouldBe true
 
-        // Slow 100ms GIF stays on RenderThread at 2x (5cs) and 4x (3cs) even on API 33
+        // Slow 100ms GIF stays on RenderThread at 2x (5cs) and 4x (3cs) even on API 33,
+        // while 8x (< 2cs) uses GPU view for exact millisecond pacing.
         AnimatedImageRouting.shouldUsePlatformAnimatedDrawable(
             gifSlow10Fps,
             gifSlow10Fps.size,
             sdkInt = 33,
             speedMultiplier = 4f,
         ) shouldBe true
+        AnimatedImageRouting.shouldUsePlatformAnimatedDrawable(
+            gifSlow10Fps,
+            gifSlow10Fps.size,
+            sdkInt = 35,
+            speedMultiplier = 8f,
+        ) shouldBe false
         // Fast 30ms GIF at 4x (< 1cs) routes to GPU view for sub-10ms 120Hz cadence
         AnimatedImageRouting.shouldUsePlatformAnimatedDrawable(
             gif30Fps,
@@ -104,7 +111,9 @@ class ReaderAnimatedRoutingTest {
         ReaderAnimatedGpuView.normalizeDelayMs(8) shouldBe 8
         ReaderAnimatedGpuView.normalizeDelayMs(100, speedMultiplier = 2f) shouldBe 50
         ReaderAnimatedGpuView.normalizeDelayMs(100, speedMultiplier = 4f) shouldBe 25
+        ReaderAnimatedGpuView.normalizeDelayMs(100, speedMultiplier = 8f) shouldBe 13
         ReaderAnimatedGpuView.normalizeDelayMs(16, speedMultiplier = 4f) shouldBe 4
+        ReaderAnimatedGpuView.normalizeDelayMs(16, speedMultiplier = 8f) shouldBe 2
 
         ReaderAnimatedGpuView.computeTargetSize(1080, 1920, maxDim = 2560) shouldBe (1080 to 1920)
         ReaderAnimatedGpuView.computeTargetSize(1440, 2880, maxDim = 2560) shouldBe (1280 to 2560)
