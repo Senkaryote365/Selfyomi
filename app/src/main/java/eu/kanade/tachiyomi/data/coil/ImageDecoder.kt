@@ -2,7 +2,6 @@ package eu.kanade.tachiyomi.data.coil
 
 import android.graphics.Bitmap
 import android.graphics.Matrix
-import android.os.Build
 import androidx.core.graphics.createBitmap
 import ca.mpreg.imagedecoder.ImageDecoder
 import coil3.Canvas
@@ -87,20 +86,24 @@ class ImageDecoder(private val resources: ImageSource, private val options: Opti
                 val dstHeight = options.size.heightPx(options.scale) { dec.height }
                 if (dec.isAnimated) {
                     val firstBitmap: Bitmap
+                    val firstIsOpaque: Boolean
                     val firstDelayMs: Int
                     dec.decodeNext().use { firstFrame ->
-                        firstBitmap = AnimatedDecoderDrawable.decodeInitialFrameBitmap(
+                        val (bmp, opaque) = AnimatedDecoderDrawable.decodeInitialFrame(
                             frame = firstFrame,
                             isHdr = dec.isHdr,
                             maxWidth = dstWidth,
                             maxHeight = dstHeight,
                         )
+                        firstBitmap = bmp
+                        firstIsOpaque = opaque
                         firstDelayMs = firstFrame.duration
                     }
                     return@use DecodeResult(
                         image = AnimatedDecoderDrawable(
                             encodedBytes = bytes,
                             isHdr = dec.isHdr,
+                            isOpaque = firstIsOpaque,
                             initialBitmap = firstBitmap,
                             initialDelayMs = firstDelayMs,
                             maxTargetWidth = dstWidth,
@@ -209,10 +212,10 @@ class ImageDecoder(private val resources: ImageSource, private val options: Opti
                         ImageDecoder.Format.JP2,
                         -> true
 
-                        ImageDecoder.Format.PNG -> dec.isAnimated
+                        ImageDecoder.Format.PNG,
                         ImageDecoder.Format.GIF,
                         ImageDecoder.Format.WEBP,
-                        -> Build.VERSION.SDK_INT < Build.VERSION_CODES.P && dec.isAnimated
+                        -> dec.isAnimated
 
                         else -> false
                     }

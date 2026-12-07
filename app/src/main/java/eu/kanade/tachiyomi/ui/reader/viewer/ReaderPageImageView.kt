@@ -522,10 +522,13 @@ open class ReaderPageImageView @JvmOverloads constructor(
         }
 
         val displayMetrics = resources.displayMetrics
-        val maxWidth = displayMetrics.widthPixels.coerceAtLeast(1)
-        val maxHeight = displayMetrics.heightPixels.coerceAtLeast(1)
+        val maxWidth = displayMetrics.widthPixels.coerceIn(1, MAX_ANIMATED_WIDTH)
+        val maxHeight = displayMetrics.heightPixels.coerceIn(1, MAX_ANIMATED_HEIGHT)
         val requestSize = if (isWebtoon) {
-            Size(Dimension.Pixels(maxWidth), Dimension.Pixels((maxHeight * 2).coerceAtLeast(1)))
+            Size(
+                Dimension.Pixels(maxWidth),
+                Dimension.Pixels((maxHeight * 2).coerceAtMost(MAX_ANIMATED_WEBTOON_HEIGHT)),
+            )
         } else {
             Size(Dimension.Pixels(maxWidth), Dimension.Pixels(maxHeight))
         }
@@ -581,3 +584,6 @@ open class ReaderPageImageView @JvmOverloads constructor(
 }
 
 private const val MAX_ZOOM_SCALE = 5F
+private const val MAX_ANIMATED_WIDTH = 720
+private const val MAX_ANIMATED_HEIGHT = 1280
+private const val MAX_ANIMATED_WEBTOON_HEIGHT = 1600

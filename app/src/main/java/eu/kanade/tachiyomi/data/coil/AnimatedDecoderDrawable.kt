@@ -8,6 +8,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -29,12 +30,14 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Animated [Drawable] powered by [ImageDecoder] with pipelined lookahead decoding, reusable bitmap
- * ring buffers, bounded loop caching, and monotonic frame scheduling for smooth mobile playback.
+ * Animated [Drawable] powered by [ImageDecoder] with adaptive display resolution, opaque RGB_565
+ * fast-path textures, hardware-resident short-loop caching, 4-frame lookahead pipelining, and a
+ * reusable bitmap ring buffer for high-FPS playback on mobile devices.
  */
 class AnimatedDecoderDrawable(
     private val encodedBytes: ByteArray,
     private val isHdr: Boolean,
+    private val isOpaque: Boolean,
     initialBitmap: Bitmap,
     initialDelayMs: Int,
     private val maxTargetWidth: Int,
@@ -53,8 +56,9 @@ class AnimatedDecoderDrawable(
 
     private val initialWidth = initialBitmap.width
     private val initialHeight = initialBitmap.height
+    private val fallbackBitmap = initialBitmap
 
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val scalePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val handlerToken = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -78,6 +82,8 @@ class AnimatedDecoderDrawable(
     private val streamRing = arrayOfNulls<Bitmap>(RING_BUFFER_SIZE)
     private var streamRingIndex = 0
     private var scratchRawBitmap: Bitmap? = null
+    private val srcRect = Rect()
+    private val dstRect = Rect()
 
     private var frameChannel: Channel<ProducedItem>? = null
     private var producerJob: Job? = null
@@ -89,7 +95,7 @@ class AnimatedDecoderDrawable(
 
     init {
         if (!isCacheDisabled) {
-            cachedFrames += FrameEntry(initialBitmap, initialDelay)
+            cachedFrames += FrameEntry(toCachedBitmap(initialBitmap), initialDelay)
         }
     }
 
@@ -115,7 +121,15 @@ class AnimatedDecoderDrawable(
     override fun getIntrinsicHeight(): Int = initialHeight
 
     override fun draw(canvas: Canvas) {
-        val bitmap = currentBitmap
+        val candidate = currentBitmap
+        val bitmap = if (
+            candidate.isRecycled ||
+            (!canvas.isHardwareAccelerated && isHardwareBitmap(candidate))
+        ) {
+            fallbackBitmap
+        } else {
+            candidate
+        }
         if (!bitmap.isRecycled) {
             canvas.drawBitmap(bitmap, null, bounds, paint)
         }
@@ -132,7 +146,7 @@ class AnimatedDecoderDrawable(
     }
 
     @Deprecated("Deprecated in Java")
-    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    override fun getOpacity(): Int = if (isOpaque) PixelFormat.OPAQUE else PixelFormat.TRANSLUCENT
 
     override fun isRunning(): Boolean = isPlaying
 
@@ -191,11 +205,11 @@ class AnimatedDecoderDrawable(
         isPlaying = true
         if (!isCacheDisabled && !isCacheComplete) {
             cachedFrames.clear()
-            cachedFrames += FrameEntry(currentBitmap, initialDelay)
-            cachedBytesTotal = currentBitmap.allocationByteCount.toLong()
+            cachedFrames += FrameEntry(toCachedBitmap(fallbackBitmap), initialDelay)
+            cachedBytesTotal = fallbackBitmap.allocationByteCount.toLong()
         }
 
-        val queue = Channel<ProducedItem>(capacity = 1)
+        val queue = Channel<ProducedItem>(capacity = PREFETCH_BUFFER_CAPACITY)
         frameChannel = queue
 
         producerJob = decodeScope.launch {
@@ -222,24 +236,29 @@ class AnimatedDecoderDrawable(
                         }
 
                         var storeInCache = false
-                        val bitmap = frame.use { decodedFrame ->
+                        val decodedBitmap = frame.use { decodedFrame ->
                             val (targetW, targetH) = computeTargetSize(
                                 srcWidth = decodedFrame.width,
                                 srcHeight = decodedFrame.height,
                                 maxWidth = maxTargetWidth,
                                 maxHeight = maxTargetHeight,
                             )
-                            val config = if (isHdr) Bitmap.Config.RGBA_F16 else Bitmap.Config.ARGB_8888
-                            val estBytes = targetW.toLong() * targetH.toLong() * if (isHdr) 8L else 4L
+                            val dstConfig = preferredBitmapConfig(isHdr, isOpaque)
+                            val estBytes = targetW.toLong() * targetH.toLong() * bytesPerPixel(dstConfig)
                             if (!isCacheDisabled && cachedBytesTotal + estBytes <= MAX_LOOP_CACHE_BYTES) {
                                 storeInCache = true
-                                decodeIntoTargetBitmap(
+                                val swBitmap = decodeIntoTargetBitmap(
                                     frame = decodedFrame,
                                     targetWidth = targetW,
                                     targetHeight = targetH,
-                                    config = config,
+                                    dstConfig = dstConfig,
                                     reusableDest = null,
                                 )
+                                toCachedBitmap(swBitmap).also {
+                                    if (it !== swBitmap) {
+                                        swBitmap.recycle()
+                                    }
+                                }
                             } else {
                                 if (!isCacheDisabled) {
                                     isCacheDisabled = true
@@ -249,25 +268,29 @@ class AnimatedDecoderDrawable(
                                 val slot = streamRingIndex % RING_BUFFER_SIZE
                                 streamRingIndex++
                                 val existing = streamRing[slot]?.takeIf {
-                                    !it.isRecycled && it.width == targetW && it.height == targetH && it.config == config
+                                    !it.isRecycled && it.width == targetW && it.height == targetH &&
+                                        it.config == dstConfig
                                 }
                                 decodeIntoTargetBitmap(
                                     frame = decodedFrame,
                                     targetWidth = targetW,
                                     targetHeight = targetH,
-                                    config = config,
+                                    dstConfig = dstConfig,
                                     reusableDest = existing,
-                                ).also { streamRing[slot] = it }
+                                ).also {
+                                    it.prepareToDraw()
+                                    streamRing[slot] = it
+                                }
                             }
                         }
 
                         decodedCount++
                         if (storeInCache) {
-                            cachedFrames += FrameEntry(bitmap, frameDelayMs)
-                            cachedBytesTotal += bitmap.allocationByteCount.toLong()
+                            cachedFrames += FrameEntry(decodedBitmap, frameDelayMs)
+                            cachedBytesTotal += decodedBitmap.allocationByteCount.toLong()
                         }
 
-                        queue.send(ProducedItem.Frame(FrameEntry(bitmap, frameDelayMs)))
+                        queue.send(ProducedItem.Frame(FrameEntry(decodedBitmap, frameDelayMs)))
                     }
                 }
             } catch (e: CancellationException) {
@@ -282,7 +305,16 @@ class AnimatedDecoderDrawable(
             try {
                 var nextDueMs = SystemClock.uptimeMillis() + initialDelay
                 while (isActive && isPlaying) {
-                    val item = queue.receiveCatching().getOrNull() ?: break
+                    var item = queue.receiveCatching().getOrNull() ?: break
+                    // If buffered frames already exist and playback is running behind, drop stale intermediate frames.
+                    var now = SystemClock.uptimeMillis()
+                    while (item is ProducedItem.Frame && now > nextDueMs + item.entry.delayMs) {
+                        val newer = queue.tryReceive().getOrNull() ?: break
+                        nextDueMs += item.entry.delayMs
+                        item = newer
+                        now = SystemClock.uptimeMillis()
+                    }
+
                     when (item) {
                         is ProducedItem.CacheCompleted -> {
                             cachedLoopIndex = 0
@@ -290,8 +322,7 @@ class AnimatedDecoderDrawable(
                             return@launch
                         }
                         is ProducedItem.Frame -> {
-                            val now = SystemClock.uptimeMillis()
-                            val waitMs = nextDueMs - now
+                            val waitMs = nextDueMs - SystemClock.uptimeMillis()
                             if (waitMs > 0L) {
                                 delay(waitMs)
                             }
@@ -322,49 +353,96 @@ class AnimatedDecoderDrawable(
         frame: ImageDecoder.Frame,
         targetWidth: Int,
         targetHeight: Int,
-        config: Bitmap.Config,
+        dstConfig: Bitmap.Config,
         reusableDest: Bitmap?,
     ): Bitmap {
         val srcW = frame.width
         val srcH = frame.height
-        if (targetWidth == srcW && targetHeight == srcH) {
-            val dst = reusableDest ?: createBitmap(srcW, srcH, config)
+        val srcConfig = if (isHdr) Bitmap.Config.RGBA_F16 else Bitmap.Config.ARGB_8888
+        if (dstConfig == srcConfig && targetWidth == srcW && targetHeight == srcH) {
+            val dst = reusableDest ?: createBitmap(srcW, srcH, srcConfig)
             frame.image.rewind()
             dst.copyPixelsFromBuffer(frame.image)
             return dst
         }
 
         val scratch = scratchRawBitmap?.takeIf {
-            !it.isRecycled && it.width == srcW && it.height == srcH && it.config == config
-        } ?: createBitmap(srcW, srcH, config).also {
+            !it.isRecycled && it.width == srcW && it.height == srcH && it.config == srcConfig
+        } ?: createBitmap(srcW, srcH, srcConfig).also {
             scratchRawBitmap = it
         }
         frame.image.rewind()
         scratch.copyPixelsFromBuffer(frame.image)
 
-        val dst = reusableDest ?: createBitmap(targetWidth, targetHeight, config)
-        Canvas(dst).drawBitmap(
-            scratch,
-            Rect(0, 0, srcW, srcH),
-            Rect(0, 0, targetWidth, targetHeight),
-            scalePaint,
-        )
+        val dst = reusableDest ?: createBitmap(targetWidth, targetHeight, dstConfig)
+        srcRect.set(0, 0, srcW, srcH)
+        dstRect.set(0, 0, targetWidth, targetHeight)
+        Canvas(dst).drawBitmap(scratch, srcRect, dstRect, scalePaint)
         return dst
     }
 
+    private fun toCachedBitmap(swBitmap: Bitmap): Bitmap {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val hwCopy = swBitmap.copy(Bitmap.Config.HARDWARE, false)
+            if (hwCopy != null) {
+                return hwCopy
+            }
+        }
+        swBitmap.prepareToDraw()
+        return swBitmap
+    }
+
+    private fun isHardwareBitmap(bitmap: Bitmap): Boolean {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bitmap.config == Bitmap.Config.HARDWARE
+    }
+
     companion object {
-        private const val DEFAULT_FRAME_DELAY_MS = 33
+        private const val DEFAULT_FRAME_DELAY_MS = 25
         private const val MIN_FRAME_DELAY_MS = 16
-        private const val MAX_ANIMATED_DIMENSION = 2048
-        private const val MAX_LOOP_CACHE_BYTES = 16L * 1024 * 1024
-        private const val RING_BUFFER_SIZE = 4
+        private const val MAX_ANIMATED_DIMENSION = 1280
+        private const val MAX_LOOP_CACHE_BYTES = 48L * 1024 * 1024
+        private const val PREFETCH_BUFFER_CAPACITY = 4
+        private const val RING_BUFFER_SIZE = PREFETCH_BUFFER_CAPACITY + 2
         private const val MAX_LAG_MULTIPLIER = 2L
+        private const val ALPHA_SAMPLE_COUNT = 64
 
         fun normalizeDelay(durationMs: Int): Int {
             return if (durationMs <= 0) {
                 DEFAULT_FRAME_DELAY_MS
             } else {
                 durationMs.coerceAtLeast(MIN_FRAME_DELAY_MS)
+            }
+        }
+
+        fun isFrameOpaque(frame: ImageDecoder.Frame, isHdr: Boolean): Boolean {
+            if (isHdr) return false
+            val buf = frame.image.duplicate()
+            val capacity = buf.capacity()
+            if (capacity < 4) return false
+            val totalPixels = capacity / 4
+            val step = (totalPixels / ALPHA_SAMPLE_COUNT).coerceAtLeast(1)
+            var pixelIdx = 0
+            while (pixelIdx < totalPixels) {
+                val alpha = buf.get(pixelIdx * 4 + 3).toInt() and 0xFF
+                if (alpha < 255) return false
+                pixelIdx += step
+            }
+            return (buf.get(capacity - 1).toInt() and 0xFF) == 255
+        }
+
+        private fun preferredBitmapConfig(isHdr: Boolean, isOpaque: Boolean): Bitmap.Config {
+            return when {
+                isHdr -> Bitmap.Config.RGBA_F16
+                isOpaque -> Bitmap.Config.RGB_565
+                else -> Bitmap.Config.ARGB_8888
+            }
+        }
+
+        private fun bytesPerPixel(config: Bitmap.Config): Long {
+            return when (config) {
+                Bitmap.Config.RGB_565 -> 2L
+                Bitmap.Config.RGBA_F16 -> 8L
+                else -> 4L
             }
         }
 
@@ -386,26 +464,34 @@ class AnimatedDecoderDrawable(
             return outW to outH
         }
 
-        fun decodeInitialFrameBitmap(
+        fun decodeInitialFrame(
             frame: ImageDecoder.Frame,
             isHdr: Boolean,
             maxWidth: Int,
             maxHeight: Int,
-        ): Bitmap {
-            val config = if (isHdr) Bitmap.Config.RGBA_F16 else Bitmap.Config.ARGB_8888
+        ): Pair<Bitmap, Boolean> {
+            val isOpaque = isFrameOpaque(frame, isHdr)
+            val srcConfig = if (isHdr) Bitmap.Config.RGBA_F16 else Bitmap.Config.ARGB_8888
+            val dstConfig = preferredBitmapConfig(isHdr, isOpaque)
             val (targetW, targetH) = computeTargetSize(frame.width, frame.height, maxWidth, maxHeight)
-            val raw = createBitmap(frame.width, frame.height, config).apply {
+            val raw = createBitmap(frame.width, frame.height, srcConfig).apply {
                 frame.image.rewind()
                 copyPixelsFromBuffer(frame.image)
             }
-            if (targetW == frame.width && targetH == frame.height) {
-                return raw
+            if (dstConfig == srcConfig && targetW == frame.width && targetH == frame.height) {
+                raw.prepareToDraw()
+                return raw to isOpaque
             }
-            return Bitmap.createScaledBitmap(raw, targetW, targetH, true).also {
-                if (it !== raw) {
-                    raw.recycle()
-                }
-            }
+            val dst = createBitmap(targetW, targetH, dstConfig)
+            Canvas(dst).drawBitmap(
+                raw,
+                Rect(0, 0, frame.width, frame.height),
+                Rect(0, 0, targetW, targetH),
+                Paint(Paint.FILTER_BITMAP_FLAG),
+            )
+            raw.recycle()
+            dst.prepareToDraw()
+            return dst to isOpaque
         }
     }
 }
