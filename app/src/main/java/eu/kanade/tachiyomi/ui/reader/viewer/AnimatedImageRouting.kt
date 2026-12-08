@@ -120,6 +120,13 @@ internal object AnimatedImageRouting {
         return out
     }
 
+    fun countFramesIfGif(bytes: ByteArray, length: Int = bytes.size): Int {
+        if (!isGifHeader(bytes, length)) return 0
+        var frames = 0
+        walkGifImageBlocks(bytes, length) { frames++ }
+        return frames
+    }
+
     private fun isGifHeader(bytes: ByteArray, length: Int): Boolean {
         return length >= 13 &&
             bytes[0] == 'G'.code.toByte() &&
@@ -139,6 +146,44 @@ internal object AnimatedImageRouting {
             }
         }
         return minDelay
+    }
+
+    private inline fun walkGifImageBlocks(
+        bytes: ByteArray,
+        length: Int,
+        onImageBlock: () -> Unit,
+    ) {
+        if (!isGifHeader(bytes, length)) return
+        val lsdPacked = bytes[10].toInt() and 0xFF
+        val gctSize = if ((lsdPacked and 0x80) != 0) {
+            3 * (1 shl ((lsdPacked and 0x07) + 1))
+        } else {
+            0
+        }
+        var pos = 13 + gctSize
+        while (pos < length) {
+            when (bytes[pos++].toInt() and 0xFF) {
+                0x3B -> return
+                0x21 -> {
+                    if (pos >= length) return
+                    pos++
+                    pos = skipGifSubBlocks(bytes, length, pos)
+                }
+                0x2C -> {
+                    if (pos + 9 > length) return
+                    onImageBlock()
+                    val lctPacked = bytes[pos + 8].toInt() and 0xFF
+                    pos += 9
+                    if ((lctPacked and 0x80) != 0) {
+                        pos += 3 * (1 shl ((lctPacked and 0x07) + 1))
+                    }
+                    if (pos >= length) return
+                    pos++
+                    pos = skipGifSubBlocks(bytes, length, pos)
+                }
+                else -> return
+            }
+        }
     }
 
     private inline fun walkGifGceBlocks(

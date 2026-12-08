@@ -151,6 +151,16 @@ class ReaderAnimatedRoutingTest {
         (scaledW in 720 until 1440) shouldBe true
         (scaledW.toLong() * scaledH.toLong() * 4L * 48L <= 192L * 1024 * 1024 + 1024 * 1024) shouldBe true
 
+        val (fit90W, fit90H) = ReaderAnimatedGpuView.computeAdaptiveTargetSize(
+            srcW = 1080,
+            srcH = 1440,
+            maxDim = 2048,
+            frameCount = 90,
+            maxLoopBytes = 224L * 1024 * 1024,
+        )
+        (fit90W.toLong() * fit90H.toLong() * 4L * 90L <= 224L * 1024 * 1024 + 1024 * 1024) shouldBe true
+        (fit90W >= 420) shouldBe true
+
         val (floorW, floorH) = ReaderAnimatedGpuView.computeAdaptiveTargetSize(
             srcW = 1440,
             srcH = 1920,
@@ -158,8 +168,10 @@ class ReaderAnimatedRoutingTest {
             frameCount = 240,
             maxLoopBytes = 192L * 1024 * 1024,
         )
-        floorW shouldBe 720
-        floorH shouldBe 960
+        floorW shouldBe 461
+        floorH shouldBe 614
+        val noImageGif = buildTestGif(delayCentiseconds = 10, withGlobalColorTable = true)
+        AnimatedImageRouting.countFramesIfGif(noImageGif) shouldBe 0
     }
 
     private fun buildTestGif(delayCentiseconds: Int, withGlobalColorTable: Boolean): ByteArray {

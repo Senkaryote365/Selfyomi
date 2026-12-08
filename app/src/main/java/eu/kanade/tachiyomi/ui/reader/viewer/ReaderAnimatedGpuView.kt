@@ -8,7 +8,6 @@ import android.graphics.ColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Choreographer
@@ -433,7 +432,9 @@ class ReaderAnimatedGpuView(
                         return@launch
                     }
 
-                    val frameCount = decoder.pages.coerceAtLeast(1)
+                    val gifFrames = AnimatedImageRouting.countFramesIfGif(resolvedBytes)
+                    val frameCount = max(decoder.pages, gifFrames).coerceAtLeast(1)
+                    val preferHardwareCopy = frameCount <= MAX_HARDWARE_COPY_FRAMES
                     val firstDelayMs: Int
                     val firstTargetW: Int
                     val firstTargetH: Int
@@ -451,9 +452,8 @@ class ReaderAnimatedGpuView(
                         firstTargetW = targetW
                         firstTargetH = targetH
                         firstDelayMs = firstFrame.duration
-                        val preparedSw = decodeIntoScratchSw(firstFrame, targetW, targetH)
-                        firstSwCopy = preparedSw.copy(Bitmap.Config.ARGB_8888, false)
-                        firstGpuBitmap = toGpuBitmap(preparedSw, allowHardware = true)
+                        firstSwCopy = decodeFrameBitmap(firstFrame, targetW, targetH)
+                        firstGpuBitmap = toRenderBitmap(firstSwCopy, allowHardware = preferHardwareCopy)
                     }
 
                     if (!isBound || bindGeneration != generation) {
@@ -536,13 +536,20 @@ class ReaderAnimatedGpuView(
                                     canCacheLoop = false
                                 }
                             }
-                            val preparedSw = decodeIntoScratchSw(decoded, firstTargetW, firstTargetH)
                             val allowHw = if (keepInCache) {
-                                hwBitmapCount < MAX_GPU_HARDWARE_FRAMES
+                                preferHardwareCopy && hwBitmapCount < MAX_GPU_HARDWARE_FRAMES
                             } else {
-                                true
+                                false
                             }
-                            frameBitmap = toGpuBitmap(preparedSw, allowHardware = allowHw)
+                            frameBitmap = if (allowHw) {
+                                val preparedSw = decodeIntoScratchSw(decoded, firstTargetW, firstTargetH)
+                                toGpuBitmap(preparedSw, allowHardware = true)
+                            } else {
+                                // Single-copy decode directly into target immutable bitmap without Binder IPC.
+                                decodeFrameBitmap(decoded, firstTargetW, firstTargetH).apply {
+                                    prepareToDraw()
+                                }
+                            }
                             if (keepInCache && isHardwareBitmap(frameBitmap)) {
                                 hwBitmapCount++
                             }
@@ -573,6 +580,35 @@ class ReaderAnimatedGpuView(
                 }
             }
         }
+    }
+
+    private fun decodeFrameBitmap(
+        frame: ImageDecoder.Frame,
+        targetWidth: Int,
+        targetHeight: Int,
+    ): Bitmap {
+        if (targetWidth == frame.width && targetHeight == frame.height) {
+            return createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888).apply {
+                val src = frame.image.duplicate()
+                src.rewind()
+                copyPixelsFromBuffer(src)
+            }
+        }
+        val raw = scratchRawBitmap?.takeIf {
+            !it.isRecycled && it.width == frame.width && it.height == frame.height
+        } ?: createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888).also {
+            scratchRawBitmap?.recycle()
+            scratchRawBitmap = it
+        }
+        val src = frame.image.duplicate()
+        src.rewind()
+        raw.copyPixelsFromBuffer(src)
+
+        val out = createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+        srcScaleRect.set(0, 0, frame.width, frame.height)
+        dstScaleRect.set(0, 0, targetWidth, targetHeight)
+        Canvas(out).drawBitmap(raw, srcScaleRect, dstScaleRect, scalePaint)
+        return out
     }
 
     private fun decodeIntoScratchSw(
@@ -606,8 +642,19 @@ class ReaderAnimatedGpuView(
         return scaled
     }
 
+    private fun toRenderBitmap(swBitmap: Bitmap, allowHardware: Boolean): Bitmap {
+        if (allowHardware) {
+            val hwCopy = swBitmap.copy(Bitmap.Config.HARDWARE, false)
+            if (hwCopy != null) {
+                return hwCopy
+            }
+        }
+        swBitmap.prepareToDraw()
+        return swBitmap
+    }
+
     private fun toGpuBitmap(swBitmap: Bitmap, allowHardware: Boolean): Bitmap {
-        if (allowHardware && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (allowHardware) {
             val hwCopy = swBitmap.copy(Bitmap.Config.HARDWARE, false)
             if (hwCopy != null) {
                 return hwCopy
@@ -797,7 +844,7 @@ class ReaderAnimatedGpuView(
     }
 
     private fun isHardwareBitmap(bitmap: Bitmap): Boolean {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bitmap.config == Bitmap.Config.HARDWARE
+        return bitmap.config == Bitmap.Config.HARDWARE
     }
 
     private fun notifyLoadedOnce() {
@@ -812,15 +859,17 @@ class ReaderAnimatedGpuView(
         private const val MIN_BOOSTED_FRAME_DELAY_MS = 2
         private const val DEFAULT_FRAME_DELAY_MS = 16
         private const val MAX_TEXTURE_SIZE_CAP = 2048
-        private const val MAX_VRAM_CACHE_BYTES = 192L * 1024 * 1024
+        private const val MAX_VRAM_CACHE_BYTES = 224L * 1024 * 1024
         private const val PREWARM_VRAM_BYTES = 48L * 1024 * 1024
         private const val PREWARM_INACTIVE_FRAMES = 10
         private const val PREFETCH_CHANNEL_CAPACITY = 12
         private const val MAX_CATCHUP_STEPS = 16
-        private const val MAX_GPU_HARDWARE_FRAMES = 72
-        private const val MAX_CACHE_FRAME_COUNT = 120
+        private const val MAX_HARDWARE_COPY_FRAMES = 24
+        private const val MAX_GPU_HARDWARE_FRAMES = 24
+        private const val MAX_CACHE_FRAME_COUNT = 200
         private const val MAX_STREAMING_RING_SIZE = 6
         private const val MIN_ADAPTIVE_SHORT_SIDE = 720
+        private const val MIN_LONG_LOOP_SHORT_SIDE = 420
         private const val RECYCLE_DEFER_MS = 120L
         private const val MIN_SPEED_MULTIPLIER = 0.25f
         private const val MAX_SPEED_MULTIPLIER = 8f
@@ -864,8 +913,9 @@ class ReaderAnimatedGpuView(
             }
             val fitScale = sqrt(maxLoopBytes.toDouble() / loopBytes.toDouble()).toFloat()
             val shortSide = min(baseW, baseH).coerceAtLeast(1)
-            val minAllowedScale = (MIN_ADAPTIVE_SHORT_SIDE.toFloat() / shortSide.toFloat()).coerceIn(0.45f, 1f)
-            val effectiveScale = max(fitScale, minAllowedScale).coerceIn(0.45f, 1f)
+            val floorPx = if (frameCount > 60) MIN_LONG_LOOP_SHORT_SIDE else MIN_ADAPTIVE_SHORT_SIDE
+            val minAllowedScale = (floorPx.toFloat() / shortSide.toFloat()).coerceIn(0.32f, 1f)
+            val effectiveScale = max(fitScale, minAllowedScale).coerceIn(0.32f, 1f)
             return (baseW * effectiveScale).roundToInt().coerceAtLeast(1) to
                 (baseH * effectiveScale).roundToInt().coerceAtLeast(1)
         }
