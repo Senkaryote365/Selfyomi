@@ -131,6 +131,35 @@ class ReaderAnimatedRoutingTest {
 
         ReaderAnimatedGpuView.computeTargetSize(1080, 1920, maxDim = 2560) shouldBe (1080 to 1920)
         ReaderAnimatedGpuView.computeTargetSize(1440, 2880, maxDim = 2560) shouldBe (1280 to 2560)
+
+        // Keeps full display resolution when the entire animated loop fits VRAM budget,
+        // and gracefully scales high-frame-count loops to fit VRAM without losing quality floor.
+        ReaderAnimatedGpuView.computeAdaptiveTargetSize(
+            srcW = 1080,
+            srcH = 1440,
+            maxDim = 2048,
+            frameCount = 24,
+            maxLoopBytes = 192L * 1024 * 1024,
+        ) shouldBe (1080 to 1440)
+        val (scaledW, scaledH) = ReaderAnimatedGpuView.computeAdaptiveTargetSize(
+            srcW = 1440,
+            srcH = 1920,
+            maxDim = 2048,
+            frameCount = 48,
+            maxLoopBytes = 192L * 1024 * 1024,
+        )
+        (scaledW in 720 until 1440) shouldBe true
+        (scaledW.toLong() * scaledH.toLong() * 4L * 48L <= 192L * 1024 * 1024 + 1024 * 1024) shouldBe true
+
+        val (floorW, floorH) = ReaderAnimatedGpuView.computeAdaptiveTargetSize(
+            srcW = 1440,
+            srcH = 1920,
+            maxDim = 2048,
+            frameCount = 240,
+            maxLoopBytes = 192L * 1024 * 1024,
+        )
+        floorW shouldBe 720
+        floorH shouldBe 960
     }
 
     private fun buildTestGif(delayCentiseconds: Int, withGlobalColorTable: Boolean): ByteArray {
